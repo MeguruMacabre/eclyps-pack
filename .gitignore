@@ -1,0 +1,33 @@
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Build artifacts
+/bin/
+/dist/
+*.exe
+*.test
+*.prof
+coverage.out
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+deployment.local.json
+
+# Local runtime data
+/data/
+/runtimes/
+/packs/
+/.mc-test/
+/tmp/
+*.log
+
+# Frontend
+node_modules/
