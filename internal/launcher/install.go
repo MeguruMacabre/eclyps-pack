@@ -75,18 +75,9 @@ func Install(
 		return pack.Instance{}, err
 	}
 
-	stagingDir, err := os.MkdirTemp(
+	instance, stagingDir, err := openStagingInstance(
 		instancesDir,
-		".install-"+id+"-*",
-	)
-	if err != nil {
-		return pack.Instance{}, err
-	}
-	defer os.RemoveAll(stagingDir)
-
-	instance, err := pack.Create(
-		stagingDir,
-		manifest.Metadata,
+		manifest,
 	)
 	if err != nil {
 		return pack.Instance{}, err
@@ -178,11 +169,17 @@ func Install(
 		return pack.Instance{}, err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return pack.Instance{}, err
+	}
+
 	if err := os.Rename(instance.Dir, finalDir); err != nil {
 		return pack.Instance{}, err
 	}
 
 	instance.Dir = finalDir
+
+	os.RemoveAll(stagingDir)
 
 	progress.Stage = "completed"
 	emit()

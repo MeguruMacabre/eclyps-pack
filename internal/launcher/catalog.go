@@ -94,6 +94,18 @@ func inspectLocal(
 		)
 	}
 
+	_, err = os.Lstat(filepath.Join(dir, updateMarker))
+
+	if err == nil {
+		return StatusRepairRequired, "", fmt.Errorf(
+			"interrupted update detected",
+		)
+	}
+
+	if !errors.Is(err, os.ErrNotExist) {
+		return StatusRepairRequired, "", err
+	}
+
 	manifest, err := pack.LoadManifest(
 		filepath.Join(dir, "manifest.json"),
 	)

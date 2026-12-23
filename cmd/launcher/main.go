@@ -1,66 +1,69 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
-	"time"
+	"os"
+	"reflect"
 
-	"github.com/MeguruMacabre/eclyps-pack/internal/download"
-	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
-	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
+	"github.com/MeguruMacabre/eclyps-pack/internal/settings"
 )
 
 func main() {
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		time.Minute,
-	)
-	defer cancel()
+	path := os.Getenv("ECLYPS_SETTINGS_PATH")
 
-	client, err := repoapi.NewClient(
+	if path == "" {
+		log.Fatal("ECLYPS_SETTINGS_PATH is not set")
+	}
+
+	total, err := settings.TotalMemory()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	defaults := settings.Defaults(
+		total,
 		"http://127.0.0.1:8080",
 		"",
 	)
+
+	config, err := settings.Load(path, defaults)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	manifest, err := client.Latest(ctx, "ve-rune")
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	var entry pack.FileEntry
-
-	for _, file := range manifest.Files {
-		if file.Path == "config/new.txt" {
-			entry = file
-			break
-		}
-	}
-
-	if entry.Path == "" {
-		log.Fatal("file not found")
-	}
-
-	destination := ".mc-test/launcher/resume/config/new.txt"
-
-	err = client.DownloadFile(
-		ctx,
-		entry,
-		destination,
-		func(p download.Progress) {
-			fmt.Printf(
-				"Downloaded: %d/%d bytes\n",
-				p.Downloaded,
-				p.Total,
-			)
-		},
+	fmt.Printf(
+		"Total memory: %.2f GiB\n",
+		float64(total)/float64(settings.GiB),
 	)
+
+	fmt.Println("Recommended RAM:", defaults.RAMGiB)
+
+	config.Username = "Meguru"
+	config.RepositoryURL = "http://127.0.0.1:9090"
+
+	if err := settings.Save(path, config); err != nil {
+		log.Fatal(err)
+	}
+
+	loaded, err := settings.Load(path, defaults)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	fmt.Println("Download completed:", destination)
+	if !reflect.DeepEqual(config, loaded) {
+		log.Fatal("settings mismatch")
+	}
+
+	fmt.Printf("\nLoaded settings:\n%+v\n", loaded)
+
+	loaded.ResetRepository(defaults)
+
+	if err := settings.Save(path, loaded); err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("\nReset repository:", loaded.RepositoryURL)
+	fmt.Println("Username preserved:", loaded.Username)
+	fmt.Println("RAM preserved:", loaded.RAMGiB)
 }
