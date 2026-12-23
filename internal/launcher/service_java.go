@@ -14,7 +14,24 @@ func (s *Service) JavaStatus(ctx context.Context, major int, check bool) (java.M
 		return java.ManagedStatus{}, err
 	}
 	defer finish()
-	return java.Managed(ctx, major, s.options.RuntimesDir, check)
+	status, err := java.Managed(ctx, major, s.options.RuntimesDir, false)
+	if err != nil || !check {
+		return status, err
+	}
+	_, artifact, err := s.repositoryJava(ctx, major)
+	if err != nil {
+		return status, err
+	}
+	status.Latest = artifact.Version
+	status.Checked = true
+	if status.Installed {
+		cmp, err := java.CompareVersions(status.Version, artifact.Version)
+		if err != nil {
+			return status, err
+		}
+		status.UpdateAvailable = cmp < 0
+	}
+	return status, nil
 }
 
 func (s *Service) InstallJava(ctx context.Context, major int, report func(download.Progress)) (java.ManagedStatus, error) {
@@ -30,11 +47,12 @@ func (s *Service) InstallJava(ctx context.Context, major int, report func(downlo
 	if status.Present && !status.Installed {
 		return status, fmt.Errorf("remove damaged Java before installing: %s", status.Problem)
 	}
-	if status.Installed {
-		_, err = java.Update(ctx, major, s.options.RuntimesDir, report)
-	} else {
-		_, err = java.Install(ctx, major, s.options.RuntimesDir, report)
+	client, artifact, err := s.repositoryJava(ctx, major)
+	if err != nil {
+		return status, err
 	}
+	_, err = ensureRepoJava(ctx, client, major, s.options.RuntimesDir, artifact, status.Installed, report)
+
 	if err != nil {
 		return status, err
 	}

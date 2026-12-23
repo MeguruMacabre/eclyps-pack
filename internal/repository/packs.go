@@ -48,7 +48,7 @@ func (s *PackStore) Publish(manifest pack.Manifest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, file := range append(append([]pack.FileEntry{}, manifest.Files...), manifest.Metadata.Artwork()...) {
+	for _, file := range manifest.AllFiles() {
 		filename, err := s.files.filePath(file.SHA256)
 		if err != nil {
 			return err
@@ -138,14 +138,21 @@ func (s *PackStore) List() ([]pack.CatalogEntry, error) {
 
 		var size int64
 
-		for _, file := range manifest.Files {
+		for _, file := range manifest.AllFiles() {
 			size += file.Size
 		}
 
 		catalog = append(catalog, pack.CatalogEntry{
 			Metadata:  manifest.Metadata,
-			FileCount: len(manifest.Files),
-			PackSize:  size,
+			FileCount: len(manifest.AllFiles()),
+			Prepared:  manifest.Runtime != nil,
+			Java: func() *pack.JavaArtifact {
+				if manifest.Runtime != nil {
+					return &manifest.Runtime.Java
+				}
+				return nil
+			}(),
+			PackSize: size,
 		})
 	}
 

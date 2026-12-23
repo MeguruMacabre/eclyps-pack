@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
@@ -25,6 +28,8 @@ type CatalogItem struct {
 	InstalledVersion string
 	Status           PackStatus
 	Problem          string
+	Compatible       bool
+	InstalledAt      int64
 }
 
 func Catalog(
@@ -61,15 +66,25 @@ func Catalog(
 			Remote:           entry,
 			InstalledVersion: version,
 			Status:           status,
+			Compatible:       entry.Prepared && entry.Metadata.Platform == pack.Platform(),
 		}
 
 		if err != nil {
 			item.Problem = err.Error()
 		}
 
+		if !item.Compatible {
+			if !entry.Prepared {
+				item.Problem = "Host must publish the game runtime"
+			} else {
+				item.Problem = "Incompatible platform: " + entry.Metadata.Platform
+			}
+		}
+		item.InstalledAt = installedAt(dir)
 		items = append(items, item)
 	}
 
+	sortCatalog(items)
 	return items, nil
 }
 
@@ -124,10 +139,35 @@ func inspectLocal(
 	}
 
 	version := manifest.Metadata.Version
+	if manifest.Runtime == nil && remote.Platform != "" {
+		return StatusRepairRequired, version, fmt.Errorf("pack requires reinstallation with prepared game")
+	}
 
 	if version != remote.Version {
 		return StatusUpdateAvailable, version, nil
 	}
 
 	return StatusInstalled, version, nil
+}
+
+func installedAt(dir string) int64 {
+	for _, file := range []string{"installed-at", "pack.json"} {
+		if info, err := os.Stat(filepath.Join(dir, file)); err == nil {
+			return info.ModTime().UnixNano()
+		}
+	}
+	return time.Time{}.UnixNano()
+}
+func sortCatalog(items []CatalogItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		ai, bi := a.InstalledVersion != "", b.InstalledVersion != ""
+		if ai != bi {
+			return ai
+		}
+		if ai && a.InstalledAt != b.InstalledAt {
+			return a.InstalledAt > b.InstalledAt
+		}
+		return strings.ToLower(a.Remote.Metadata.Name) < strings.ToLower(b.Remote.Metadata.Name)
+	})
 }

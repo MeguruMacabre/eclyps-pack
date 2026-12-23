@@ -27,11 +27,6 @@ type PublishResult struct {
 	Reused   int
 }
 
-type publicationJob struct {
-	entry pack.FileEntry
-	count int
-}
-
 func Publish(
 	ctx context.Context,
 	instance pack.Instance,
@@ -70,7 +65,7 @@ func Publish(
 
 	updateProgress("scanning", "", 0, 0, 0)
 
-	manifest, err := pack.Scan(ctx, instance)
+	manifest, err := pack.ScanRelease(ctx, instance)
 	if err != nil {
 		return PublishResult{}, fmt.Errorf("scan pack: %w", err)
 	}
@@ -79,113 +74,69 @@ func Publish(
 		return PublishResult{}, fmt.Errorf("validate manifest: %w", err)
 	}
 
-	progress.Total = len(manifest.Files)
+	progress.Total = len(manifest.AllFiles())
 
-	root, err := os.OpenRoot(instance.PackDir())
-	if err != nil {
-		return PublishResult{}, err
+	type src struct {
+		dir   string
+		entry pack.FileEntry
+		count int
 	}
-	defer root.Close()
-
-	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(4)
-
-	jobs := buildPublicationJobs(manifest.Files)
-
+	jobs := []src{}
+	for _, entry := range manifest.Files {
+		jobs = append(jobs, src{instance.PackDir(), entry, 1})
+	}
+	for _, entry := range manifest.Runtime.Files {
+		jobs = append(jobs, src{instance.GameDir(), entry, 1})
+	}
+	jobs = append(jobs, src{instance.RuntimeDir(), manifest.Runtime.Java.File, 1})
+	for _, entry := range manifest.Metadata.Artwork() {
+		jobs = append(jobs, src{filepath.Join(instance.Dir, "artwork"), entry, 1})
+	}
+	unique := make([]src, 0, len(jobs))
+	indices := map[string]int{}
 	for _, job := range jobs {
+		if idx, ok := indices[job.entry.SHA256]; ok {
+			unique[idx].count++
+		} else {
+			indices[job.entry.SHA256] = len(unique)
+			unique = append(unique, job)
+		}
+	}
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	for _, job := range unique {
 		if groupCtx.Err() != nil {
 			break
 		}
-
 		group.Go(func() error {
-			if err := groupCtx.Err(); err != nil {
+			entry := job.entry
+			updateProgress("checking", entry.Path, 0, 0, 0)
+			exists, err := client.HasFile(groupCtx, entry.SHA256)
+			if err != nil {
 				return err
 			}
-
-			entry := job.entry
-
-			updateProgress(
-				"checking",
-				entry.Path,
-				0, 0, 0,
-			)
-
-			exists, err := client.HasFile(
-				groupCtx,
-				entry.SHA256,
-			)
-			if err != nil {
-				return fmt.Errorf(
-					"check %s: %w",
-					entry.Path,
-					err,
-				)
-			}
-
 			if exists {
-				updateProgress(
-					"reused",
-					entry.Path,
-					job.count,
-					0,
-					job.count,
-				)
-
+				updateProgress("reused", entry.Path, job.count, 0, job.count)
 				return nil
 			}
-
-			updateProgress(
-				"uploading",
-				entry.Path,
-				0, 0, 0,
-			)
-
-			if err := uploadPackFile(
-				groupCtx,
-				root,
-				client,
-				entry,
-			); err != nil {
+			root, err := os.OpenRoot(job.dir)
+			if err != nil {
 				return err
 			}
-
-			updateProgress(
-				"uploaded",
-				entry.Path,
-				job.count,
-				1,
-				job.count-1,
-			)
-
+			defer root.Close()
+			updateProgress("uploading", entry.Path, 0, 0, 0)
+			if err := uploadPackFile(groupCtx, root, client, entry); err != nil {
+				return err
+			}
+			updateProgress("uploaded", entry.Path, job.count, 1, job.count-1)
 			return nil
 		})
 	}
-
 	if err := group.Wait(); err != nil {
 		return PublishResult{}, err
 	}
-
 	if err := ctx.Err(); err != nil {
 		return PublishResult{}, err
-	}
-
-	if entries := manifest.Metadata.Artwork(); len(entries) > 0 {
-		artworkRoot, err := os.OpenRoot(filepath.Join(instance.Dir, "artwork"))
-		if err != nil {
-			return PublishResult{}, err
-		}
-		defer artworkRoot.Close()
-		for _, entry := range entries {
-			exists, err := client.HasFile(ctx, entry.SHA256)
-			if err != nil {
-				return PublishResult{}, err
-			}
-			if !exists {
-				if err := uploadPackFile(ctx, artworkRoot, client, entry); err != nil {
-					return PublishResult{}, err
-				}
-			}
-		}
 	}
 
 	updateProgress("publishing", "", 0, 0, 0)
@@ -237,29 +188,4 @@ func uploadPackFile(
 	}
 
 	return client.UploadFile(ctx, entry, file)
-}
-
-func buildPublicationJobs(
-	files []pack.FileEntry,
-) []publicationJob {
-	jobs := make([]publicationJob, 0, len(files))
-	indices := make(map[string]int, len(files))
-
-	for _, entry := range files {
-		index, exists := indices[entry.SHA256]
-
-		if exists {
-			jobs[index].count++
-			continue
-		}
-
-		indices[entry.SHA256] = len(jobs)
-
-		jobs = append(jobs, publicationJob{
-			entry: entry,
-			count: 1,
-		})
-	}
-
-	return jobs
 }

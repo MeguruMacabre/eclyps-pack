@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 )
 
 type ProcessStatus struct {
@@ -114,17 +115,28 @@ func (m *ProcessManager) Stop() error {
 		return nil
 	}
 
-	err := m.current.command.Process.Kill()
-
-	if errors.Is(err, os.ErrProcessDone) {
+	process := m.current
+	if process.stopping {
 		return nil
 	}
-
-	if err != nil {
-		return err
+	process.stopping = true
+	if err := requestClose(process.command.Process); err != nil {
+		if err := process.command.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			process.stopping = false
+			return err
+		}
+		return nil
 	}
-
-	m.current.stopping = true
+	go func() {
+		timer := time.NewTimer(12 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-process.done:
+			return
+		case <-timer.C:
+			_ = process.command.Process.Kill()
+		}
+	}()
 
 	return nil
 }

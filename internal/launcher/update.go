@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"sort"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
@@ -52,6 +53,9 @@ func PlanUpdate(
 		return UpdatePlan{}, err
 	}
 
+	if err := requireRuntime(published); err != nil {
+		return UpdatePlan{}, err
+	}
 	changes := pack.PlanUpdate(installed, published)
 
 	next := buildUpdatedManifest(
@@ -69,7 +73,7 @@ func PlanUpdate(
 		Published:    published,
 		Changes:      changes,
 		NextManifest: next,
-		RuntimeChanged: runtimeChanged(
+		RuntimeChanged: installed.Runtime == nil || !reflect.DeepEqual(installed.Runtime.Files, published.Runtime.Files) || runtimeChanged(
 			installed.Metadata,
 			published.Metadata,
 		),
@@ -115,6 +119,7 @@ func buildUpdatedManifest(
 	return pack.Manifest{
 		Metadata: published.Metadata,
 		Files:    entries,
+		Runtime:  published.Runtime,
 	}
 }
 
@@ -122,7 +127,7 @@ func runtimeChanged(
 	installed pack.Metadata,
 	published pack.Metadata,
 ) bool {
-	return installed.MinecraftVersion != published.MinecraftVersion ||
+	return installed.Platform != published.Platform || installed.MinecraftVersion != published.MinecraftVersion ||
 		installed.Loader != published.Loader ||
 		installed.LoaderVersion != published.LoaderVersion ||
 		installed.JavaMajor != published.JavaMajor ||

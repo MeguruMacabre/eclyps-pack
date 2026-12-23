@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/desktopwindow"
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -85,17 +86,18 @@ func main() {
 		}
 	}
 
-	app.Window.NewWithOptions(
+	window := app.Window.NewWithOptions(
 		application.WebviewWindowOptions{
 			Title:    "ECLYPS PACK",
 			Width:    1280,
 			Height:   720,
-			MinWidth: 1024, MinHeight: 600, Frameless: true,
+			MinWidth: 1024, MinHeight: 576, Frameless: true,
 			BackgroundColour: application.NewRGB(18, 18, 18),
 			URL:              "/",
 		},
 	)
 
+	desktop.ratio = desktopwindow.Attach(window)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

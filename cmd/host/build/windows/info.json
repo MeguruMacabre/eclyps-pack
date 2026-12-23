@@ -1,0 +1,12 @@
+{
+  "fixed": {"file_version": "0.3.0"},
+  "info": {
+    "0409": {
+      "ProductVersion": "0.3.0",
+      "CompanyName": "ECLYPS",
+      "FileDescription": "ECLYPS HOST Launcher",
+      "LegalCopyright": "© 2026 ECLYPS",
+      "ProductName": "ECLYPS HOST"
+    }
+  }
+}

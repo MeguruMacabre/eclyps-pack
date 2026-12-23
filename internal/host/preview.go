@@ -25,7 +25,7 @@ func Preview(
 	instance pack.Instance,
 	client *repoapi.Client,
 ) (PublicationPreview, error) {
-	current, err := pack.Scan(ctx, instance)
+	current, err := pack.ScanRelease(ctx, instance)
 	if err != nil {
 		return PublicationPreview{}, err
 	}
@@ -66,7 +66,7 @@ func Preview(
 	publication := pack.Compare(previous, current)
 	update := pack.PlanUpdate(previous, current)
 
-	metadataChanged := !reflect.DeepEqual(
+	metadataChanged := !reflect.DeepEqual(previous.Runtime, current.Runtime) || !reflect.DeepEqual(
 		previous.Metadata,
 		current.Metadata,
 	)

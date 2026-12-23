@@ -88,12 +88,7 @@ func StartGame(
 		)
 	}
 
-	installation, err := java.Install(
-		ctx,
-		instance.Metadata.JavaMajor,
-		request.RuntimesDir,
-		report,
-	)
+	installation, err := java.Existing(ctx, instance.Metadata.JavaMajor, request.RuntimesDir)
 	if err != nil {
 		return minecraft.ProcessStatus{}, fmt.Errorf(
 			"prepare java: %w",

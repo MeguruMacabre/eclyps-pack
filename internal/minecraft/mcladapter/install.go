@@ -22,6 +22,9 @@ func (Installer) Install(
 	}
 
 	progress := newProgress(report)
+	if req.JavaExecutable != "" {
+		ctx = mcl.WithExternalJava(ctx)
+	}
 
 	var profileID string
 

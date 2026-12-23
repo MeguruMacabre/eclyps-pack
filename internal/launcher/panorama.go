@@ -150,3 +150,64 @@ func cubeCoordinates(x, y, z float64) (int, float64, float64) {
 	}
 	return 5, x / ay, z / ay
 }
+
+type PanoramaCapture struct {
+	Faces []string
+	Pitch float64
+	FOV   float64
+}
+
+func (s *Service) PanoramaFaces(ctx context.Context, id string) (PanoramaCapture, error) {
+	dir, err := s.PackDirectory(id)
+	if err != nil {
+		return PanoramaCapture{}, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return PanoramaCapture{}, err
+	}
+	defer root.Close()
+	for _, rel := range []string{"immersivepanoramas", "config/immersivepanoramas/panorama"} {
+		dir := filepath.FromSlash(rel)
+		if marker, err := readLimited(root, filepath.Join(dir, "current"), 128); err == nil {
+			name := strings.TrimSpace(string(marker))
+			if !captureName.MatchString(name) {
+				continue
+			}
+			dir = filepath.Join(dir, name)
+		}
+		view := capturedView{FOV: 70}
+		if data, err := readLimited(root, filepath.Join(dir, "view.json"), 16384); err == nil {
+			_ = json.Unmarshal(data, &view)
+		}
+		if math.Abs(view.Pitch) > 90 || math.IsNaN(view.Pitch) {
+			view.Pitch = 0
+		}
+		if view.FOV < 30 || view.FOV > 110 || math.IsNaN(view.FOV) {
+			view.FOV = 70
+		}
+		result := PanoramaCapture{Pitch: view.Pitch, FOV: view.FOV, Faces: []string{}}
+		for i := range 6 {
+			if err := ctx.Err(); err != nil {
+				return PanoramaCapture{}, err
+			}
+			data, err := readLimited(root, filepath.Join(dir, fmt.Sprintf("panorama_%d.png", i)), 12<<20)
+			if err != nil {
+				break
+			}
+			cfg, err := png.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.Width != cfg.Height || cfg.Width < 1 || cfg.Width > 2048 {
+				break
+			}
+			encoded, err := pngData(data)
+			if err != nil {
+				break
+			}
+			result.Faces = append(result.Faces, encoded)
+		}
+		if len(result.Faces) == 6 {
+			return result, nil
+		}
+	}
+	return PanoramaCapture{}, nil
+}

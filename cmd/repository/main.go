@@ -17,13 +17,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	files, err := repository.NewFileStore("data")
+	data := os.Getenv("ECLYPS_REPOSITORY_DATA_DIR")
+	if data == "" {
+		data = "data"
+	}
+	addr := os.Getenv("ECLYPS_REPOSITORY_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	files, err := repository.NewFileStore(data)
 	if err != nil {
 		slog.Error("initialize file store", "error", err)
 		os.Exit(1)
 	}
 
-	packs, err := repository.NewPackStore("data", files)
+	packs, err := repository.NewPackStore(data, files)
 	if err != nil {
 		slog.Error("initialize pack store", "error", err)
 		os.Exit(1)
@@ -32,7 +40,7 @@ func main() {
 	router := repository.NewRouter(adminKey, files, packs)
 
 	server := &http.Server{
-		Addr:              "127.0.0.1:8080",
+		Addr:              addr,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/MeguruMacabre/eclyps-pack/internal/desktopwindow"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 )
 
 type DesktopService struct {
+	ratio      *desktopwindow.Ratio
 	core       *launcher.Service
 	dataDir    string
 	deployment deployment
@@ -282,4 +284,13 @@ func (s *DesktopService) GetPanorama(id string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return s.core.Panorama(ctx, id)
+}
+
+func (s *DesktopService) ToggleFit() error { return s.ratio.ToggleFit() }
+func (s *DesktopService) StopGame() error  { return s.core.StopGame() }
+
+func (s *DesktopService) GetPanoramaFaces(id string) (launcher.PanoramaCapture, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.core.PanoramaFaces(ctx, id)
 }

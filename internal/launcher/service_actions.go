@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 )
@@ -52,6 +53,13 @@ func (s *Service) Update(
 		return pack.Instance{}, err
 	}
 
+	plan, err := PlanUpdate(ctx, instance, connection.Client)
+	if err != nil {
+		return pack.Instance{}, err
+	}
+	if plan.RuntimeChanged {
+		return pack.Instance{}, fmt.Errorf("Игровые файлы изменились. Выберите «Переустановить» в меню сборки; миры сохранятся, старая сборка будет в резервной копии.")
+	}
 	return Update(
 		ctx,
 		instance,
@@ -105,10 +113,14 @@ func (s *Service) RepairGame(
 		return err
 	}
 
+	connection, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
 	return RepairGame(
 		ctx,
 		instance,
-		s.installer,
+		connection.Client,
 		s.options.RuntimesDir,
 		report,
 	)

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/download"
-	"github.com/MeguruMacabre/eclyps-pack/internal/java"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
@@ -39,7 +38,7 @@ type InstallRequest struct {
 func Install(
 	ctx context.Context,
 	client *repoapi.Client,
-	installer minecraft.Installer,
+	_ minecraft.Installer,
 	request InstallRequest,
 	report func(InstallProgress),
 ) (pack.Instance, error) {
@@ -62,6 +61,9 @@ func Install(
 		return pack.Instance{}, err
 	}
 
+	if err := requireRuntime(manifest); err != nil {
+		return pack.Instance{}, err
+	}
 	finalDir := filepath.Join(
 		instancesDir,
 		manifest.Metadata.ID,
@@ -92,10 +94,10 @@ func Install(
 	progress.StepTotal = 0
 	emit()
 
-	installation, err := java.Install(
+	_, err = ensureRepoJava(
 		ctx,
-		instance.Metadata.JavaMajor,
-		request.RuntimesDir,
+		client, instance.Metadata.JavaMajor,
+		request.RuntimesDir, manifest.Runtime.Java, false,
 		func(p download.Progress) {
 			progress.StepCurrent = p.Downloaded
 			progress.StepTotal = p.Total
@@ -106,43 +108,19 @@ func Install(
 		return pack.Instance{}, fmt.Errorf("install java: %w", err)
 	}
 
-	progress, err = downloadPackFiles(
-		ctx,
-		client,
-		instance.PackDir(),
-		manifest.Files,
-		report,
-	)
+	files := make([]pack.FileEntry, 0, len(manifest.Files)+len(manifest.Runtime.Files))
+	for _, entry := range manifest.Files {
+		entry.Path = "pack/" + entry.Path
+		files = append(files, entry)
+	}
+	for _, entry := range manifest.Runtime.Files {
+		entry.Path = "game/" + entry.Path
+		files = append(files, entry)
+	}
+	progress, err = downloadPackFiles(ctx, client, instance.Dir, files, report)
 	if err != nil {
 		return pack.Instance{}, err
 	}
-
-	if err := ctx.Err(); err != nil {
-		return pack.Instance{}, err
-	}
-
-	progress.Stage = "game"
-	progress.Detail = ""
-	progress.StepCurrent = 0
-	progress.StepTotal = 0
-	emit()
-
-	err = PrepareGame(
-		ctx,
-		instance,
-		installer,
-		installation.Executable,
-		func(p minecraft.Progress) {
-			progress.Detail = p.Stage
-			progress.StepCurrent = int64(p.Current)
-			progress.StepTotal = int64(p.Total)
-			emit()
-		},
-	)
-	if err != nil {
-		return pack.Instance{}, err
-	}
-
 	if err := ctx.Err(); err != nil {
 		return pack.Instance{}, err
 	}
@@ -173,6 +151,9 @@ func Install(
 		return pack.Instance{}, err
 	}
 
+	if err := os.WriteFile(filepath.Join(instance.Dir, "installed-at"), []byte(""), 0644); err != nil {
+		return pack.Instance{}, err
+	}
 	if err := os.Rename(instance.Dir, finalDir); err != nil {
 		return pack.Instance{}, err
 	}

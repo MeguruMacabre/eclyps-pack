@@ -100,6 +100,9 @@ func withIncomplete(minecraftDirectory, version string, install func() error) er
     return os.Remove(markerPath)
 }
 
+type externalJavaKey struct{}
+func WithExternalJava(ctx context.Context) context.Context { return context.WithValue(ctx, externalJavaKey{}, true) }
+
 // installVersion installs a single version. When url is not empty the
 // version metadata is downloaded first.
 func installVersion(ctx context.Context, versionID, minecraftDirectory, url, sha1sum string, progress *Progress) error {
@@ -164,9 +167,9 @@ func installVersion(ctx context.Context, versionID, minecraftDirectory, url, sha
     if data.JavaVersion != nil {
        majorVersion = data.JavaVersion.MajorVersion
     }
-    progress.setStatus("Checking Java runtime")
-    if err := InstallJVMRuntime(ctx, majorVersion, minecraftDirectory, progress); err != nil {
-       return err
+    if ctx.Value(externalJavaKey{}) != true {
+        progress.setStatus("Checking Java runtime")
+        if err := InstallJVMRuntime(ctx, majorVersion, minecraftDirectory, progress); err != nil { return err }
     }
 
     progress.setStatus("Installation complete")

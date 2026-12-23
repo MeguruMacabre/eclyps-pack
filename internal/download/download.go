@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -16,10 +17,11 @@ import (
 )
 
 type Request struct {
-	URL    string
-	Path   string
-	SHA256 string
-	Size   int64
+	URL        string
+	Path       string
+	SHA256     string
+	Size       int64
+	HTTPClient *http.Client
 }
 
 func Download(
@@ -106,7 +108,12 @@ func Download(
 		true,
 	)
 
-	response := grab.DefaultClient.Do(request)
+	client := grab.DefaultClient
+	if req.HTTPClient != nil {
+		client = grab.NewClient()
+		client.HTTPClient = req.HTTPClient
+	}
+	response := client.Do(request)
 
 	emit := func() {
 		if report == nil {

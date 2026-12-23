@@ -114,7 +114,7 @@ func (s *Service) localCatalog(cause error) (CatalogResult, error) {
 			continue
 		}
 		status, version, problem := inspectLocal(dir, manifest.Metadata)
-		item := CatalogItem{Remote: pack.CatalogEntry{Metadata: manifest.Metadata, FileCount: len(manifest.Files)}, InstalledVersion: version, Status: status}
+		item := CatalogItem{Remote: pack.CatalogEntry{Metadata: manifest.Metadata, FileCount: len(manifest.Files), Prepared: manifest.Runtime != nil}, InstalledVersion: version, Status: status, Compatible: manifest.Runtime != nil && manifest.Metadata.Platform == pack.Platform(), InstalledAt: installedAt(dir)}
 		for _, f := range manifest.Files {
 			item.Remote.PackSize += f.Size
 		}
@@ -123,5 +123,6 @@ func (s *Service) localCatalog(cause error) (CatalogResult, error) {
 		}
 		result.Items = append(result.Items, item)
 	}
+	sortCatalog(result.Items)
 	return result, nil
 }

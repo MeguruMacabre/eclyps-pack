@@ -12,7 +12,7 @@ import (
 //go:embed config/*.json
 var deploymentAssets embed.FS
 
-var appVersion = "0.2.0"
+var appVersion = "0.3.0"
 
 type deployment struct {
 	RepositoryURL      string `json:"repository_url"`

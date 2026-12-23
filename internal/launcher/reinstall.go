@@ -132,6 +132,9 @@ func Reinstall(
 		})
 	}
 
+	if info, err := os.Stat(filepath.Join(finalDir, "installed-at")); err == nil {
+		_ = os.Chtimes(filepath.Join(instance.Dir, "installed-at"), info.ModTime(), info.ModTime())
+	}
 	if err := os.Rename(finalDir, backupPath); err != nil {
 		return ReinstallResult{}, err
 	}

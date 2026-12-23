@@ -1,0 +1,9 @@
+.git
+.env
+.mc-test
+data
+runtimes
+instances
+**/node_modules
+**/frontend/dist
+**/bin

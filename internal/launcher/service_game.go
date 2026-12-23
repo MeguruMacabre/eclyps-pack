@@ -49,6 +49,12 @@ func (s *Service) Launch(
 		return minecraft.ProcessStatus{}, fmt.Errorf("pack update required: %s", latest.Metadata.Version)
 	}
 
+	if err := requireRuntime(latest); err != nil {
+		return minecraft.ProcessStatus{}, err
+	}
+	if _, err := ensureRepoJava(ctx, connection.Client, instance.Metadata.JavaMajor, s.options.RuntimesDir, latest.Runtime.Java, false, report); err != nil {
+		return minecraft.ProcessStatus{}, err
+	}
 	return StartGame(
 		ctx,
 		instance,

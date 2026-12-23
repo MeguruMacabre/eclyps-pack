@@ -12,6 +12,7 @@ import {
   type VerifyResult,
 } from "./api";
 import "./app.css";
+import { Panorama, type Capture } from "./Panorama";
 
 const design = "/design/";
 const artCache = new Map<string, Promise<string>>();
@@ -97,6 +98,35 @@ function CloseIcon() {
     </span>
   );
 }
+function LineIcon({ name, size = 20 }: { name: string; size?: number }) {
+  const paths: Record<string, string> = {
+    user: "M20 21v-2a7 7 0 0 0-7-7h-2a7 7 0 0 0-7 7v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8",
+    stop: "M6 6h12v12H6z",
+    play: "M8 4l13 8-13 8z",
+    close: "M6 6l12 12M18 6 6 18",
+    download: "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4",
+    reload: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
+    check: "m5 12 4 4 10-10",
+    trash: "M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 10v7m4-7v7",
+    image: "M4 4h16v16H4zM4 16l5-5 4 4 3-3 4 4M15 8h.01",
+    panorama: "M3 5q9 3 18 0v14q-9-3-18 0zM3 15l6-5 4 4 4-2 4 3",
+  };
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
 function errorText(e: unknown) {
   return e instanceof Error
     ? e.message
@@ -172,7 +202,7 @@ export default function App() {
     id: string;
     data: VerifyResult;
   }>();
-  const [panorama, setPanorama] = useState("");
+  const [panorama, setPanorama] = useState<Capture>();
   const [panoramaOn, setPanoramaOn] = useState(false);
   const [launchWanted, setLaunchWanted] = useState(false);
   const [nickname, setNickname] = useState("");
@@ -191,7 +221,7 @@ export default function App() {
     (state?.Core.Operation && state.Core.Operation !== "catalog"),
   );
   const blocked = busy || running;
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (reset = false) => {
     if (refreshing.current) return;
     refreshing.current = true;
     try {
@@ -199,7 +229,7 @@ export default function App() {
       c.Items = c.Items || [];
       setCatalog(c);
       setSelected((old) =>
-        c.Items.some((p) => p.Remote.metadata.id === old)
+        !reset && c.Items.some((p) => p.Remote.metadata.id === old)
           ? old
           : c.Items[0]?.Remote.metadata.id || "",
       );
@@ -261,7 +291,7 @@ export default function App() {
   );
   useEffect(() => {
     setOptions(false);
-    setPanorama("");
+    setPanorama(undefined);
     if (!meta?.id || !pack?.InstalledVersion || running) return;
     const id = meta.id;
     let active = true;
@@ -269,7 +299,7 @@ export default function App() {
     api
       .panorama(id)
       .then((p) => {
-        if (active) setPanorama(p);
+        if (active) setPanorama(p?.Faces?.length === 6 ? p : undefined);
       })
       .catch(() => {});
     return () => {
@@ -325,12 +355,12 @@ export default function App() {
     } catch (e) {
       setError(errorText(e));
     } finally {
-      busyRef.current = false;
-      setWorking("");
       try {
         setState(await api.state());
       } catch {}
       await refresh();
+      busyRef.current = false;
+      setWorking("");
     }
   }
   async function save(s: Settings) {
@@ -380,11 +410,14 @@ export default function App() {
         : pack?.Status === "repair_required"
           ? "reinstall"
           : "play";
-  const actionLabel = busy
-    ? "ОТМЕНИТЬ"
-    : running
-      ? "ИГРА ЗАПУЩЕНА"
-      : actionLabels[action];
+  const launching = working === "play" || state?.Busy === "play";
+  const actionLabel = running
+    ? "ОСТАНОВИТЬ"
+    : launching
+      ? "ИГРАТЬ"
+      : busy
+        ? "ОТМЕНИТЬ"
+        : actionLabels[action];
   const progress = state?.Progress;
   const stepProgress = progress?.Stage === "java" || progress?.Stage === "game";
   const pTotal =
@@ -405,18 +438,21 @@ export default function App() {
     pTotal > 0 ? Math.min(100, Math.max(0, (pCurrent / pTotal) * 100)) : 0;
   const installed =
     Boolean(pack?.InstalledVersion) || pack?.Status === "repair_required";
-  const playable = !!pack && catalog.Online && !running && !loading;
+  const playable =
+    !!pack && pack.Compatible && catalog.Online && !running && !loading;
   return (
     <main className="shell">
       <header className="topbar">
-        <div className="brand">
+        <button
+          className="brand"
+          title="Обновить список сборок"
+          disabled={blocked}
+          onClick={() => void refresh(true)}
+        >
           <Logo />
           <span>ECLYPS</span>
-        </div>
-        <div
-          className="drag-area"
-          onDoubleClick={() => void Window.ToggleMaximise()}
-        />
+        </button>
+        <div className="drag-area" onDoubleClick={() => void api.fit()} />
         <button
           className="profile"
           title="Изменить никнейм"
@@ -428,8 +464,8 @@ export default function App() {
           }}
           disabled={!prefs || busy}
         >
-          <img src={design + "imgIcon.png"} alt="" />
-          <span>{prefs?.Settings.username || "Player name"}</span>
+          <LineIcon name="user" size={30} />
+          <span>{prefs?.Settings.username || "Введите имя"}</span>
           <Img name="imgChevronDown1" />
         </button>
         <div className="gear-slot">
@@ -456,7 +492,7 @@ export default function App() {
           <button
             title="Развернуть"
             aria-label="Развернуть"
-            onClick={() => void Window.ToggleMaximise()}
+            onClick={() => void api.fit()}
           >
             <Img name="imgMaximize" />
           </button>
@@ -500,13 +536,14 @@ export default function App() {
                 <div className="pack-wrapper" key={m.id}>
                   <button
                     className={`pack-item ${selected === m.id ? "selected" : ""}`}
+                    disabled={blocked}
                     onClick={() => setSelected(m.id)}
                   >
                     <span className="stripe" />
                     <Art
                       entry={m.icon}
                       fallback={
-                        m.id === "ve-rune"
+                        m.id.startsWith("ve-rune")
                           ? design + "imgRectangle1.png"
                           : undefined
                       }
@@ -515,7 +552,16 @@ export default function App() {
                     />
                     <span className="pack-details">
                       <strong title={m.name}>{m.name}</strong>
-                      <small>v{m.version}</small>
+                      <small>
+                        v{m.version} ·{" "}
+                        {m.platform?.startsWith("darwin")
+                          ? "MAC"
+                          : m.platform?.startsWith("windows")
+                            ? "WIN"
+                            : m.platform?.startsWith("linux")
+                              ? "LINUX"
+                              : "—"}
+                      </small>
                     </span>
                     {item.Status === "update_available" && (
                       <span
@@ -535,56 +581,49 @@ export default function App() {
               <Art
                 entry={meta.cover}
                 fallback={
-                  meta.id === "ve-rune" ? design + "imgContent.png" : undefined
+                  meta.id.startsWith("ve-rune")
+                    ? design + "imgContent.png"
+                    : undefined
                 }
                 className="cover"
               />
-              {panorama && panoramaOn && (
-                <img
-                  className="cover panorama"
-                  src={panorama}
-                  alt="Последняя игровая панорама"
-                />
-              )}
+              {panorama && panoramaOn && <Panorama capture={panorama} />}
               <div className="cover-shade" />
-              <div className="cover-toolbar">
-                {panorama && (
-                  <button
-                    className="secondary"
-                    title="Переключить обложку"
-                    onClick={() => {
-                      setPanoramaOn((v) => {
-                        localStorage.setItem(
-                          "panorama:" + meta.id,
-                          v ? "0" : "1",
-                        );
-                        return !v;
-                      });
-                    }}
-                  >
-                    {panoramaOn ? "Обложка" : "Панорама"}
-                  </button>
-                )}
-              </div>
+              {!pack.Compatible && (
+                <div className="platform-warning">
+                  {pack.Problem || "Сборка недоступна на этой платформе"}
+                </div>
+              )}
               <div className="actions">
                 <button
-                  className={`primary-action ${busy || running ? "neutral" : action}`}
+                  className={`primary-action ${running ? "stop" : launching ? "play" : busy ? "cancel" : action}`}
                   disabled={
-                    running || (!busy && !playable) || (busy && !state?.Busy)
+                    !running &&
+                    ((!busy && !playable) ||
+                      (busy && !state?.Busy) ||
+                      launching)
                   }
                   onClick={() => {
-                    if (busy) void api.cancel();
+                    if (running)
+                      void api.stop().catch((e) => setError(errorText(e)));
+                    else if (busy) void api.cancel();
                     else chooseAction(action);
                   }}
-                  title={
-                    action === "play"
-                      ? "Локальный профиль без авторизации Microsoft"
-                      : undefined
-                  }
                 >
-                  {!busy && !running && action === "play" && (
-                    <Img name="imgPlayerPlay1" />
-                  )}
+                  <LineIcon
+                    name={
+                      running
+                        ? "stop"
+                        : busy && !launching
+                          ? "close"
+                          : action === "play"
+                            ? "play"
+                            : action === "install"
+                              ? "download"
+                              : "reload"
+                    }
+                    size={26}
+                  />
                   <span>{actionLabel}</span>
                 </button>
                 <button
@@ -598,47 +637,74 @@ export default function App() {
                 >
                   <Img name="imgFolder" />
                 </button>
-                <button
-                  className={`square-action more ${options ? "expanded" : ""}`}
-                  title="Дополнительные действия"
-                  aria-label="Дополнительные действия"
-                  aria-expanded={options}
-                  disabled={!installed || blocked}
-                  onClick={() => setOptions((v) => !v)}
-                >
-                  <Img name="imgEllipsis1" />
-                  <CloseIcon />
-                </button>
-                <div
-                  className={`action-menu ${options ? "open" : ""}`}
-                  aria-hidden={!options}
-                >
+                <div className={`more-group ${options ? "expanded" : ""}`}>
                   <button
-                    disabled={blocked || !options}
-                    onClick={() => chooseAction("verify")}
+                    className={`square-action more ${options ? "expanded" : ""}`}
+                    title="Дополнительные действия"
+                    aria-label="Дополнительные действия"
+                    aria-expanded={options}
+                    disabled={!installed || blocked}
+                    onClick={() => setOptions((v) => !v)}
                   >
-                    Проверить файлы
+                    <Img name="imgEllipsis1" />
+                    <CloseIcon />
                   </button>
-                  <button
-                    disabled={blocked || !options || !catalog.Online}
-                    onClick={() => chooseAction("repair_game")}
+                  <div
+                    className={`action-menu ${options ? "open" : ""}`}
+                    aria-hidden={!options}
                   >
-                    Восстановить игру
-                  </button>
-                  <button
-                    disabled={blocked || !options || !catalog.Online}
-                    onClick={() => chooseAction("reinstall")}
-                  >
-                    Переустановить
-                  </button>
-                  <button
-                    className="danger-text"
-                    disabled={blocked || !options}
-                    onClick={() => chooseAction("delete")}
-                  >
-                    Удалить
-                  </button>
+                    <button
+                      disabled={blocked || !options}
+                      onClick={() => chooseAction("verify")}
+                    >
+                      <LineIcon name="check" />
+                      Проверить файлы
+                    </button>
+                    <button
+                      disabled={blocked || !options || !catalog.Online}
+                      onClick={() => chooseAction("repair_game")}
+                    >
+                      <LineIcon name="reload" />
+                      Восстановить игру
+                    </button>
+                    <button
+                      disabled={blocked || !options || !catalog.Online}
+                      onClick={() => chooseAction("reinstall")}
+                    >
+                      <LineIcon name="download" />
+                      Переустановить
+                    </button>
+                    <button
+                      className="danger-text"
+                      disabled={blocked || !options}
+                      onClick={() => chooseAction("delete")}
+                    >
+                      <LineIcon name="trash" />
+                      Удалить
+                    </button>
+                  </div>
                 </div>
+                {panorama && (
+                  <button
+                    className="square-action panorama-toggle"
+                    title={panoramaOn ? "Обложка" : "Панорама"}
+                    aria-label="Переключить обложку"
+                    onClick={() =>
+                      setPanoramaOn((v) => {
+                        localStorage.setItem(
+                          "panorama:" + meta.id,
+                          v ? "0" : "1",
+                        );
+                        return !v;
+                      })
+                    }
+                  >
+                    <LineIcon
+                      name={panoramaOn ? "image" : "panorama"}
+                      size={26}
+                    />
+                  </button>
+                )}
               </div>
             </>
           ) : (
@@ -707,7 +773,7 @@ export default function App() {
             {prefs ? `${prefs.Settings.ram_gib}/${prefs.TotalRAM} GB` : "— GB"}
           </span>
         </div>
-        <div className="version">ECLYPS {prefs?.Version || "0.2.0"}</div>
+        <div className="version">ECLYPS {prefs?.Version || "0.3.0"}</div>
       </footer>
       {profileOpen && (
         <div className="profile-panel popover">
@@ -725,7 +791,7 @@ export default function App() {
               placeholder="Имя игрока"
             />
           </label>
-          <small>Локальный профиль · без Microsoft</small>
+
           <button className="secondary accent" onClick={() => void saveName()}>
             Сохранить
           </button>
@@ -949,7 +1015,9 @@ function SettingsPanel({
     : java.Problem
       ? "Повреждена"
       : !java.Installed
-        ? "Не установлена"
+        ? java.Checked && java.Latest
+          ? "Доступна установка"
+          : "Не установлена"
         : java.Checked
           ? java.UpdateAvailable
             ? "Доступно обновление"
@@ -1044,7 +1112,7 @@ function SettingsPanel({
             </button>
             <button
               className="secondary"
-              disabled={busy || javaBusy || (!java?.Installed && !javaError)}
+              disabled={busy || javaBusy || (!java && !javaError)}
               onClick={() => void javaCheck()}
             >
               Проверить обновление

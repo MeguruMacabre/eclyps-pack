@@ -10,6 +10,14 @@ import (
 
 func (m Manifest) Validate() error {
 	metadata := m.Metadata
+	if metadata.Platform != "" && !ValidPlatform(metadata.Platform) {
+		return fmt.Errorf("invalid platform")
+	}
+	if m.Runtime != nil {
+		if err := m.Runtime.Validate(metadata); err != nil {
+			return err
+		}
+	}
 	if err := validateArtwork(metadata.Icon, "icon.png"); err != nil {
 		return err
 	}

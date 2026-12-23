@@ -122,10 +122,11 @@ func (c *Client) DownloadFile(
 	}
 
 	request := download.Request{
-		URL:    c.baseURL + "/api/v1/files/" + entry.SHA256,
-		Path:   destination,
-		SHA256: entry.SHA256,
-		Size:   entry.Size,
+		URL:        c.baseURL + "/api/v1/files/" + entry.SHA256,
+		Path:       destination,
+		SHA256:     entry.SHA256,
+		Size:       entry.Size,
+		HTTPClient: c.http,
 	}
 
 	if err := download.Download(ctx, request, report); err != nil {

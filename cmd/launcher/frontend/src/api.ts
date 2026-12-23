@@ -1,3 +1,4 @@
+import type { Capture } from "./Panorama";
 import { Call } from "@wailsio/runtime";
 
 export type Settings = {
@@ -11,6 +12,7 @@ export type Settings = {
 export type FileEntry = { path: string; size: number; sha256: string };
 export type Metadata = {
   id: string;
+  platform?: string;
   name: string;
   version: string;
   minecraft_version: string;
@@ -21,11 +23,17 @@ export type Metadata = {
   cover?: FileEntry;
 };
 export type Pack = {
-  Remote: { metadata: Metadata; file_count: number; pack_size: number };
+  Remote: {
+    metadata: Metadata;
+    file_count: number;
+    pack_size: number;
+    prepared: boolean;
+  };
   InstalledVersion: string;
   Status:
     "not_installed" | "installed" | "update_available" | "repair_required";
   Problem: string;
+  Compatible: boolean;
 };
 export type Catalog = {
   Items: Pack[];
@@ -116,7 +124,9 @@ export const api = {
   javaAction: (action: "install" | "delete") =>
     call<JavaStatus>("JavaAction", action, 21),
   artwork: (entry: FileEntry) => call<string>("GetArtwork", entry),
-  panorama: (id: string) => call<string>("GetPanorama", id),
+  panorama: (id: string) => call<Capture>("GetPanoramaFaces", id),
+  stop: () => call<void>("StopGame"),
+  fit: () => call<void>("ToggleFit"),
   checkLauncher: () => call<string>("CheckLauncherUpdate"),
   updateLauncher: () => call<void>("InstallLauncherUpdate"),
   restartLauncher: () => call<void>("RestartLauncher"),

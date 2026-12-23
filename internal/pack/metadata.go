@@ -1,6 +1,7 @@
 package pack
 
 type Metadata struct {
+	Platform         string     `json:"platform,omitempty"`
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
 	Version          string     `json:"version"`

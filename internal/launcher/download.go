@@ -107,6 +107,11 @@ func downloadPackFiles(
 				return err
 			}
 
+			if entry.Executable {
+				if err := os.Chmod(destination, 0755); err != nil {
+					return err
+				}
+			}
 			update(entry.Size, true)
 
 			return nil

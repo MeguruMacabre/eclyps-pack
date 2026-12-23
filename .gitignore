@@ -38,3 +38,10 @@ node_modules/
 /cmd/launcher/bin/
 /cmd/launcher/.task/
 /cmd/launcher/config/deployment.local.json
+/cmd/host/frontend/bindings/
+/cmd/host/frontend/dist/*
+!/cmd/host/frontend/dist/.gitkeep
+/cmd/host/bin/
+/cmd/host/.task/
+
+/cmd/host/frontend/node_modules
