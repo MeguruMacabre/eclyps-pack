@@ -10,6 +10,12 @@ import (
 
 func (m Manifest) Validate() error {
 	metadata := m.Metadata
+	if err := validateArtwork(metadata.Icon, "icon.png"); err != nil {
+		return err
+	}
+	if err := validateArtwork(metadata.Cover, "cover.png"); err != nil {
+		return err
+	}
 
 	if !idPattern.MatchString(metadata.ID) ||
 		reservedIDPattern.MatchString(metadata.ID) {

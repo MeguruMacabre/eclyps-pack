@@ -169,6 +169,25 @@ func Publish(
 		return PublishResult{}, err
 	}
 
+	if entries := manifest.Metadata.Artwork(); len(entries) > 0 {
+		artworkRoot, err := os.OpenRoot(filepath.Join(instance.Dir, "artwork"))
+		if err != nil {
+			return PublishResult{}, err
+		}
+		defer artworkRoot.Close()
+		for _, entry := range entries {
+			exists, err := client.HasFile(ctx, entry.SHA256)
+			if err != nil {
+				return PublishResult{}, err
+			}
+			if !exists {
+				if err := uploadPackFile(ctx, artworkRoot, client, entry); err != nil {
+					return PublishResult{}, err
+				}
+			}
+		}
+	}
+
 	updateProgress("publishing", "", 0, 0, 0)
 
 	if err := client.Publish(ctx, manifest); err != nil {

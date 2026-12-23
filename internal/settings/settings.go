@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -17,26 +18,23 @@ var usernamePattern = regexp.MustCompile(
 )
 
 type Settings struct {
-	Username           string   `json:"username"`
-	RAMGiB             int      `json:"ram_gib"`
-	JVMArgs            []string `json:"jvm_args"`
-	RepositoryURL      string   `json:"repository_url"`
-	LocalRepositoryURL string   `json:"local_repository_url"`
+	Username           string           `json:"username"`
+	RAMGiB             int              `json:"ram_gib"`
+	GC                 GarbageCollector `json:"gc"`
+	JVMArgs            []string         `json:"jvm_args"`
+	RepositoryURL      string           `json:"repository_url"`
+	LocalRepositoryURL string           `json:"local_repository_url"`
 }
 
 func Defaults(
 	totalMemory uint64,
-	repositoryURL string,
-	localRepositoryURL string,
+	_ string,
+	_ string,
 ) Settings {
 	return Settings{
-		RAMGiB: DefaultRAM(totalMemory),
-		JVMArgs: []string{
-			"-XX:+UseZGC",
-			"-XX:+ZGenerational",
-		},
-		RepositoryURL:      repositoryURL,
-		LocalRepositoryURL: localRepositoryURL,
+		RAMGiB:  DefaultRAM(totalMemory),
+		GC:      G1GC,
+		JVMArgs: []string{},
 	}
 }
 
@@ -50,8 +48,13 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("invalid RAM allocation")
 	}
 
-	if err := validateURL(s.RepositoryURL); err != nil {
-		return fmt.Errorf("repository URL: %w", err)
+	if s.RepositoryURL != "" {
+		if err := validateURL(s.RepositoryURL); err != nil {
+			return fmt.Errorf("repository URL: %w", err)
+		}
+	}
+	if _, err := s.GC.JVMArgs(); err != nil {
+		return err
 	}
 
 	if s.LocalRepositoryURL != "" {
@@ -66,11 +69,14 @@ func (s Settings) Validate() error {
 		}
 
 		if strings.HasPrefix(arg, "-Xmx") ||
-			strings.HasPrefix(arg, "-Xms") {
+			strings.HasPrefix(arg, "-Xms") || strings.HasPrefix(arg, "-XX:MaxRAM") || strings.HasPrefix(arg, "-XX:InitialRAM") {
 			return fmt.Errorf(
 				"memory must be configured separately: %s",
 				arg,
 			)
+		}
+		if strings.HasPrefix(arg, "-XX:") && (strings.Contains(arg, "Use") && strings.HasSuffix(arg, "GC") || strings.Contains(arg, "ZGenerational")) {
+			return fmt.Errorf("garbage collector must be configured separately: %s", arg)
 		}
 	}
 
@@ -117,11 +123,34 @@ func Load(path string, defaults Settings) (Settings, error) {
 	}
 
 	settings := defaults
+	settings.GC = ""
 
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return Settings{}, err
 	}
 
+	if settings.GC == "" {
+		settings.GC = G1GC
+		legacyDefault := slices.Equal(settings.JVMArgs, []string{"-XX:+UseZGC", "-XX:+ZGenerational"})
+		args := make([]string, 0, len(settings.JVMArgs))
+		for _, arg := range settings.JVMArgs {
+			switch arg {
+			case "-XX:+UseZGC":
+				if !legacyDefault {
+					settings.GC = ZGC
+				}
+			case "-XX:+UseG1GC":
+				settings.GC = G1GC
+			case "-XX:+ZGenerational", "-XX:-ZGenerational":
+			default:
+				args = append(args, arg)
+			}
+		}
+		settings.JVMArgs = args
+		if err := Save(path, settings); err != nil {
+			return Settings{}, err
+		}
+	}
 	if err := settings.Validate(); err != nil {
 		return Settings{}, err
 	}

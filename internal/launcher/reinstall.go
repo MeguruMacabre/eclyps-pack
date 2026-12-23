@@ -88,6 +88,8 @@ func Reinstall(
 	for _, dir := range []string{
 		"saves",
 		"screenshots",
+		"immersivepanoramas",
+		"config/immersivepanoramas/panorama",
 	} {
 		source := filepath.Join(finalDir, "pack", dir)
 		target := filepath.Join(instance.PackDir(), dir)

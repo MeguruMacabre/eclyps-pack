@@ -37,3 +37,4 @@ node_modules/
 !/cmd/launcher/frontend/dist/.gitkeep
 /cmd/launcher/bin/
 /cmd/launcher/.task/
+/cmd/launcher/config/deployment.local.json

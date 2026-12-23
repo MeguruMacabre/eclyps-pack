@@ -70,6 +70,14 @@ func NewService(
 		options.DefaultLocalRepositoryURL,
 	)
 
+	if _, err := repoapi.NewClient(options.DefaultRepositoryURL, ""); err != nil {
+		return nil, fmt.Errorf("default repository: %w", err)
+	}
+	if options.DefaultLocalRepositoryURL != "" {
+		if _, err := repoapi.NewClient(options.DefaultLocalRepositoryURL, ""); err != nil {
+			return nil, err
+		}
+	}
 	config, err := settings.Load(
 		options.SettingsPath,
 		defaults,
@@ -141,6 +149,13 @@ func (s *Service) saveSettingsLocked(
 		)
 	}
 
+	total, err := settings.TotalMemory()
+	if err != nil {
+		return err
+	}
+	if config.RAMGiB > int(total/settings.GiB)-2 {
+		return fmt.Errorf("RAM allocation exceeds available limit")
+	}
 	if err := settings.Save(
 		s.options.SettingsPath,
 		config,
@@ -217,11 +232,14 @@ func (s *Service) connect(
 ) (repoapi.Connection, error) {
 	config := s.Settings()
 
-	return repoapi.Connect(
-		ctx,
-		config.RepositoryURL,
-		config.LocalRepositoryURL,
-	)
+	primary, local := config.RepositoryURL, config.LocalRepositoryURL
+	if primary == "" {
+		primary = s.options.DefaultRepositoryURL
+	}
+	if local == "" {
+		local = s.options.DefaultLocalRepositoryURL
+	}
+	return repoapi.Connect(ctx, primary, local)
 }
 
 func (s *Service) openInstance(

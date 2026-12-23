@@ -2,37 +2,40 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"embed"
+	"encoding/base64"
 	"log"
-	"os"
+	"net/url"
 	"path/filepath"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
-	dataDir := os.Getenv("ECLYPS_PACK_DATA_DIR")
-
-	if dataDir == "" {
-		log.Fatal("ECLYPS_PACK_DATA_DIR is not set")
+	dataDir, err := dataDirectory()
+	if err != nil {
+		log.Fatal(err)
 	}
-
-	dataDir, err := filepath.Abs(dataDir)
+	deployment, err := loadDeployment(dataDir)
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	core, err := launcher.NewService(
 		launcher.ServiceOptions{
-			InstancesDir:         filepath.Join(dataDir, "instances"),
-			RuntimesDir:          filepath.Join(dataDir, "runtimes"),
-			SettingsPath:         filepath.Join(dataDir, "settings.json"),
-			DefaultRepositoryURL: "http://127.0.0.1:8080",
+			InstancesDir:              filepath.Join(dataDir, "instances"),
+			RuntimesDir:               filepath.Join(dataDir, "runtimes"),
+			SettingsPath:              filepath.Join(dataDir, "settings.json"),
+			DefaultRepositoryURL:      deployment.RepositoryURL,
+			DefaultLocalRepositoryURL: deployment.LocalRepositoryURL,
 		},
 		mcladapter.Installer{},
 		mcladapter.CommandBuilder{},
@@ -51,7 +54,7 @@ func main() {
 	}
 
 	desktop := &DesktopService{
-		core: core,
+		core: core, dataDir: dataDir, deployment: deployment,
 	}
 
 	app := application.New(application.Options{
@@ -68,11 +71,26 @@ func main() {
 		},
 	})
 
+	if deployment.UpdateEndpoint != "" && deployment.UpdatePublicKey != "" {
+		key, err := base64.StdEncoding.DecodeString(deployment.UpdatePublicKey)
+		uri, uriErr := url.Parse(deployment.UpdateEndpoint)
+		if err != nil || len(key) != ed25519.PublicKeySize || uriErr != nil || uri.Scheme != "https" || uri.Hostname() == "" {
+			log.Println("Invalid signed update configuration; launcher update disabled")
+		} else if provider, err := endpoint.New(endpoint.Config{URL: deployment.UpdateEndpoint}); err != nil {
+			log.Println(err)
+		} else if err := app.Updater.Init(updater.Config{CurrentVersion: appVersion, Providers: []updater.Provider{provider}, PublicKey: key, Window: updater.WindowNone}); err != nil {
+			log.Println(err)
+		} else {
+			desktop.updater = app.Updater
+		}
+	}
+
 	app.Window.NewWithOptions(
 		application.WebviewWindowOptions{
-			Title:            "ECLYPS PACK",
-			Width:            1280,
-			Height:           720,
+			Title:    "ECLYPS PACK",
+			Width:    1280,
+			Height:   720,
+			MinWidth: 1024, MinHeight: 600, Frameless: true,
 			BackgroundColour: application.NewRGB(18, 18, 18),
 			URL:              "/",
 		},

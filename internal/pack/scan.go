@@ -18,9 +18,18 @@ func Scan(
 		Files:    make([]FileEntry, 0),
 	}
 
+	var err error
+	manifest.Metadata.Icon, err = ReadArtwork(instance, "icon.png")
+	if err != nil {
+		return Manifest{}, err
+	}
+	manifest.Metadata.Cover, err = ReadArtwork(instance, "cover.png")
+	if err != nil {
+		return Manifest{}, err
+	}
 	root := instance.PackDir()
 
-	err := filepath.WalkDir(
+	err = filepath.WalkDir(
 		root,
 		func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -97,10 +106,13 @@ func Scan(
 }
 
 func shouldExclude(path string) bool {
+	if strings.HasPrefix(strings.ToLower(path)+"/", "config/immersivepanoramas/panorama/") {
+		return true
+	}
 	top, _, _ := strings.Cut(path, "/")
 
 	switch strings.ToLower(top) {
-	case "saves", "logs", "crash-reports", "screenshots", "backups":
+	case "saves", "logs", "crash-reports", "screenshots", "backups", "immersivepanoramas":
 		return true
 	}
 

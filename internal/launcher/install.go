@@ -83,21 +83,6 @@ func Install(
 		return pack.Instance{}, err
 	}
 
-	progress, err = downloadPackFiles(
-		ctx,
-		client,
-		instance.PackDir(),
-		manifest.Files,
-		report,
-	)
-	if err != nil {
-		return pack.Instance{}, err
-	}
-
-	if err := ctx.Err(); err != nil {
-		return pack.Instance{}, err
-	}
-
 	progress.Stage = "java"
 	progress.File = ""
 	progress.FileDownloaded = 0
@@ -119,6 +104,21 @@ func Install(
 	)
 	if err != nil {
 		return pack.Instance{}, fmt.Errorf("install java: %w", err)
+	}
+
+	progress, err = downloadPackFiles(
+		ctx,
+		client,
+		instance.PackDir(),
+		manifest.Files,
+		report,
+	)
+	if err != nil {
+		return pack.Instance{}, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return pack.Instance{}, err
 	}
 
 	progress.Stage = "game"

@@ -48,7 +48,7 @@ func (s *PackStore) Publish(manifest pack.Manifest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, file := range manifest.Files {
+	for _, file := range append(append([]pack.FileEntry{}, manifest.Files...), manifest.Metadata.Artwork()...) {
 		filename, err := s.files.filePath(file.SHA256)
 		if err != nil {
 			return err

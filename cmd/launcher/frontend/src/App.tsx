@@ -1,53 +1,1189 @@
-import { useState } from "react";
-
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Window, Events, Updater } from "@wailsio/runtime";
 import {
-  GetCatalog,
-  GetSettings,
-  GetState,
-} from "../bindings/github.com/MeguruMacabre/eclyps-pack/cmd/launcher/desktopservice";
+  api,
+  type Action,
+  type Catalog,
+  type FileEntry,
+  type JavaStatus,
+  type Preferences,
+  type Settings,
+  type State,
+  type VerifyResult,
+} from "./api";
+import "./app.css";
+
+const design = "/design/";
+const artCache = new Map<string, Promise<string>>();
+function Art({
+  entry,
+  fallback,
+  className,
+  alt = "",
+}: {
+  entry?: FileEntry;
+  fallback?: string;
+  className?: string;
+  alt?: string;
+}) {
+  const [src, setSrc] = useState(fallback || "");
+  useEffect(() => {
+    let live = true;
+    setSrc(fallback || "");
+    if (entry) {
+      let task = artCache.get(entry.sha256);
+      if (!task) {
+        task = api.artwork(entry);
+        artCache.set(entry.sha256, task);
+        task.catch(() => artCache.delete(entry.sha256));
+      }
+      task
+        .then((v) => {
+          if (live) setSrc(v);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      live = false;
+    };
+  }, [entry?.sha256, fallback]);
+  return src ? (
+    <img className={className} src={src} alt={alt} draggable={false} />
+  ) : (
+    <div className={`${className || ""} art-empty`} />
+  );
+}
+function Img({ name, className }: { name: string; className?: string }) {
+  return (
+    <img
+      className={className}
+      src={`${design}${name}.svg`}
+      aria-hidden="true"
+      draggable={false}
+    />
+  );
+}
+function Logo() {
+  return (
+    <span className="logo" aria-hidden="true">
+      {[
+        "imgLogo",
+        "imgVector",
+        "imgGroup",
+        "imgGroup1",
+        "imgVector1",
+        "imgVector2",
+        "imgVector3",
+        "imgGroup2",
+      ].map((name) => (
+        <Img key={name} name={name} className={name} />
+      ))}
+    </span>
+  );
+}
+function Gear() {
+  return (
+    <span className="gear">
+      <Img name="imgVector4" />
+      <Img name="imgVector5" />
+    </span>
+  );
+}
+function CloseIcon() {
+  return (
+    <span className="close-icon">
+      <Img name="imgVector7" />
+      <Img name="imgVector8" />
+    </span>
+  );
+}
+function errorText(e: unknown) {
+  return e instanceof Error
+    ? e.message
+    : typeof e === "string"
+      ? e
+      : JSON.stringify(e);
+}
+const stageNames: Record<string, string> = {
+  manifest: "Получение манифеста",
+  java: "Установка Java",
+  game: "Установка Minecraft",
+  downloading: "Загрузка файлов",
+  completed: "Готово",
+  saving: "Сохранение",
+  install: "Подготовка",
+  update: "Подготовка обновления",
+  verify: "Проверка",
+  verifying: "Проверка файлов",
+  repairing: "Восстановление",
+  applying: "Применение",
+  preserving: "Сохранение миров",
+  replacing: "Замена сборки",
+  prepared: "Подготовлено",
+  play: "Запуск игры",
+  delete: "Удаление",
+  reinstall: "Переустановка",
+  repair_game: "Восстановление игры",
+  install_java: "Установка Java",
+  delete_java: "Удаление Java",
+  checking_launcher: "Проверка лаунчера",
+  updating_launcher: "Обновление лаунчера",
+  restarting_launcher: "Перезапуск",
+};
+const emptyCatalog: Catalog = {
+  Items: [],
+  Online: false,
+  URL: "",
+  Local: false,
+  Problem: "",
+};
+const actionLabels: Record<Action, string> = {
+  install: "УСТАНОВИТЬ",
+  update: "ОБНОВИТЬ",
+  verify: "ПРОВЕРИТЬ",
+  repair: "ВОССТАНОВИТЬ",
+  repair_game: "ВОССТАНОВИТЬ ИГРУ",
+  reinstall: "ПЕРЕУСТАНОВИТЬ",
+  delete: "УДАЛИТЬ",
+  play: "ИГРАТЬ",
+};
+type Confirm = {
+  title: string;
+  description: string;
+  label: string;
+  run: () => void;
+  danger?: boolean;
+};
 
 export default function App() {
-  const [output, setOutput] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function checkBackend() {
-    setBusy(true);
-
+  const [prefs, setPrefs] = useState<Preferences>();
+  const [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
+  const [selected, setSelected] = useState("");
+  const [state, setState] = useState<State>();
+  const [working, setWorking] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [options, setOptions] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [confirm, setConfirm] = useState<Confirm>();
+  const [verification, setVerification] = useState<{
+    id: string;
+    data: VerifyResult;
+  }>();
+  const [panorama, setPanorama] = useState("");
+  const [panoramaOn, setPanoramaOn] = useState(false);
+  const [launchWanted, setLaunchWanted] = useState(false);
+  const [nickname, setNickname] = useState("");
+  const [updateProgress, setUpdateProgress] = useState({
+    written: 0,
+    total: 0,
+  });
+  const refreshing = useRef(false),
+    busyRef = useRef(false);
+  const pack = catalog.Items?.find((p) => p.Remote.metadata.id === selected);
+  const meta = pack?.Remote.metadata;
+  const running = state?.Core.Game.Running || false;
+  const busy = Boolean(
+    working ||
+    state?.Busy ||
+    (state?.Core.Operation && state.Core.Operation !== "catalog"),
+  );
+  const blocked = busy || running;
+  const refresh = useCallback(async () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
     try {
-      const settings = await GetSettings();
-      const catalog = await GetCatalog();
-      const state = await GetState();
-
-      setOutput(
-          JSON.stringify(
-              { settings, catalog, state },
-              null,
-              2,
-          ),
+      const c = await api.catalog();
+      c.Items = c.Items || [];
+      setCatalog(c);
+      setSelected((old) =>
+        c.Items.some((p) => p.Remote.metadata.id === old)
+          ? old
+          : c.Items[0]?.Remote.metadata.id || "",
       );
-    } catch (error) {
-      setOutput(String(error));
+    } catch (e) {
+      setError(errorText(e));
+      setCatalog((c) => ({ ...c, Online: false }));
     } finally {
-      setBusy(false);
+      refreshing.current = false;
+      setLoading(false);
+    }
+  }, []);
+  const syncPrefs = useCallback(async () => {
+    try {
+      setPrefs(await api.preferences());
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+  useEffect(() => {
+    void syncPrefs();
+    void refresh();
+    let alive = true;
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const s = await api.state();
+        if (alive) setState(s);
+      } catch {
+        /* initial backend startup */
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const timer = setInterval(poll, 330);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [syncPrefs, refresh]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!busyRef.current) void refresh();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  useEffect(() => {
+    busyRef.current = busy || running || settingsOpen;
+  }, [busy, running, settingsOpen]);
+  useEffect(
+    () =>
+      Events.On(Updater.Events.DownloadProgress, (e) => {
+        const p = e.data as { written: number; total: number };
+        setUpdateProgress(p);
+      }),
+    [],
+  );
+  useEffect(() => {
+    setOptions(false);
+    setPanorama("");
+    if (!meta?.id || !pack?.InstalledVersion || running) return;
+    const id = meta.id;
+    let active = true;
+    setPanoramaOn(localStorage.getItem("panorama:" + id) === "1");
+    api
+      .panorama(id)
+      .then((p) => {
+        if (active) setPanorama(p);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [meta?.id, pack?.InstalledVersion, running]);
+  useEffect(() => {
+    if (notice) {
+      const t = setTimeout(() => setNotice(""), 5000);
+      return () => clearTimeout(t);
+    }
+  }, [notice]);
+  useEffect(() => {
+    if (!running && state?.Core.Game.Error) {
+      setError(state.Core.Game.Error);
+    }
+  }, [running, state?.Core.Game.Error]);
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setConfirm(undefined);
+        setVerification(undefined);
+        setProfileOpen(false);
+        setSettingsOpen(false);
+        setOptions(false);
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  async function perform(action: Action, id = selected) {
+    if (busyRef.current || !id || running) return;
+    if (action === "play" && !prefs?.Settings.username) {
+      setLaunchWanted(true);
+      setNickname("");
+      setProfileOpen(true);
+      return;
+    }
+    busyRef.current = true;
+    setWorking(action);
+    setError("");
+    setOptions(false);
+    try {
+      const result = await api.action(action, id);
+      if (result.Verification) {
+        setVerification({ id, data: result.Verification });
+      } else if (result.Message) {
+        setNotice(result.Message);
+      } else if (action !== "play") {
+        setNotice("Операция завершена");
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      busyRef.current = false;
+      setWorking("");
+      try {
+        setState(await api.state());
+      } catch {}
+      await refresh();
     }
   }
-
+  async function save(s: Settings) {
+    await api.save(s);
+    await syncPrefs();
+  }
+  async function saveName() {
+    if (!prefs) return;
+    try {
+      await save({ ...prefs.Settings, username: nickname.trim() });
+      setProfileOpen(false);
+      setLaunchWanted(false);
+      if (launchWanted) {
+        setNotice("Никнейм сохранён. Нажмите «Играть».");
+      }
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  function chooseAction(action: Action) {
+    if (!meta) return;
+    const id = meta.id;
+    if (action === "delete")
+      setConfirm({
+        title: "Удалить сборку?",
+        description:
+          "Будут удалены все файлы сборки, включая миры и локальные настройки. Java останется установленной.",
+        label: "Удалить",
+        danger: true,
+        run: () => void perform(action, id),
+      });
+    else if (action === "reinstall")
+      setConfirm({
+        title: "Переустановить сборку?",
+        description:
+          "Моды, конфиги и игра будут скачаны заново. Миры и скриншоты сохранятся. Старая сборка будет помещена в резервную копию.",
+        label: "Переустановить",
+        run: () => void perform(action, id),
+      });
+    else void perform(action, id);
+  }
+  const action: Action =
+    pack?.Status === "update_available"
+      ? "update"
+      : pack?.Status === "not_installed"
+        ? "install"
+        : pack?.Status === "repair_required"
+          ? "reinstall"
+          : "play";
+  const actionLabel = busy
+    ? "ОТМЕНИТЬ"
+    : running
+      ? "ИГРА ЗАПУЩЕНА"
+      : actionLabels[action];
+  const progress = state?.Progress;
+  const stepProgress = progress?.Stage === "java" || progress?.Stage === "game";
+  const pTotal =
+    working === "updating_launcher"
+      ? updateProgress.total
+      : stepProgress
+        ? progress?.StepTotal || 0
+        : progress?.TotalBytes || progress?.Total || 0;
+  const pCurrent =
+    working === "updating_launcher"
+      ? updateProgress.written
+      : stepProgress
+        ? progress?.StepCurrent || 0
+        : progress?.TotalBytes
+          ? progress.DownloadedBytes
+          : progress?.Processed || 0;
+  const percent =
+    pTotal > 0 ? Math.min(100, Math.max(0, (pCurrent / pTotal) * 100)) : 0;
+  const installed =
+    Boolean(pack?.InstalledVersion) || pack?.Status === "repair_required";
+  const playable = !!pack && catalog.Online && !running && !loading;
   return (
-      <main style={{ padding: 32, textAlign: "left" }}>
-        <h1>ECLYPS PACK</h1>
-
-        <button onClick={checkBackend} disabled={busy}>
-          {busy ? "Подключение..." : "Проверить backend"}
-        </button>
-
-        <pre
-            style={{
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-            }}
+    <main className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <Logo />
+          <span>ECLYPS</span>
+        </div>
+        <div
+          className="drag-area"
+          onDoubleClick={() => void Window.ToggleMaximise()}
+        />
+        <button
+          className="profile"
+          title="Изменить никнейм"
+          onClick={() => {
+            setNickname(prefs?.Settings.username || "");
+            setProfileOpen((v) => !v);
+            setSettingsOpen(false);
+            setLaunchWanted(false);
+          }}
+          disabled={!prefs || busy}
         >
-                {output}
-            </pre>
-      </main>
+          <img src={design + "imgIcon.png"} alt="" />
+          <span>{prefs?.Settings.username || "Player name"}</span>
+          <Img name="imgChevronDown1" />
+        </button>
+        <div className="gear-slot">
+          <button
+            className={settingsOpen ? "active" : ""}
+            aria-label="Настройки"
+            title="Настройки"
+            onClick={() => {
+              setSettingsOpen((v) => !v);
+              setProfileOpen(false);
+            }}
+          >
+            <Gear />
+          </button>
+        </div>
+        <div className="window-controls">
+          <button
+            title="Свернуть"
+            aria-label="Свернуть"
+            onClick={() => void Window.Minimise()}
+          >
+            <Img name="imgVector6" />
+          </button>
+          <button
+            title="Развернуть"
+            aria-label="Развернуть"
+            onClick={() => void Window.ToggleMaximise()}
+          >
+            <Img name="imgMaximize" />
+          </button>
+          <button
+            className="close-window"
+            title="Закрыть"
+            aria-label="Закрыть"
+            onClick={() => {
+              if (busy || running)
+                setConfirm({
+                  title: "Закрыть лаунчер?",
+                  description:
+                    "Дождитесь завершения операции или закройте Minecraft перед выходом.",
+                  label: "Вернуться",
+                  run: () => {},
+                });
+              else void Window.Close();
+            }}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      </header>
+      <section className="body">
+        <aside className="sidebar" aria-label="Сборки">
+          {loading ? (
+            <div className="side-status">Подключение…</div>
+          ) : catalog.Items.length === 0 ? (
+            <div className="side-status">
+              {catalog.Online
+                ? "Доступных сборок нет"
+                : "Репозиторий недоступен"}
+              <button className="secondary" onClick={() => void refresh()}>
+                Повторить
+              </button>
+            </div>
+          ) : (
+            catalog.Items.map((item) => {
+              const m = item.Remote.metadata;
+              return (
+                <div className="pack-wrapper" key={m.id}>
+                  <button
+                    className={`pack-item ${selected === m.id ? "selected" : ""}`}
+                    onClick={() => setSelected(m.id)}
+                  >
+                    <span className="stripe" />
+                    <Art
+                      entry={m.icon}
+                      fallback={
+                        m.id === "ve-rune"
+                          ? design + "imgRectangle1.png"
+                          : undefined
+                      }
+                      className="pack-icon"
+                      alt=""
+                    />
+                    <span className="pack-details">
+                      <strong title={m.name}>{m.name}</strong>
+                      <small>v{m.version}</small>
+                    </span>
+                    {item.Status === "update_available" && (
+                      <span
+                        className="update-dot"
+                        title="Доступно обновление"
+                      />
+                    )}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </aside>
+        <section className="content" aria-label="Выбранная сборка">
+          {meta ? (
+            <>
+              <Art
+                entry={meta.cover}
+                fallback={
+                  meta.id === "ve-rune" ? design + "imgContent.png" : undefined
+                }
+                className="cover"
+              />
+              {panorama && panoramaOn && (
+                <img
+                  className="cover panorama"
+                  src={panorama}
+                  alt="Последняя игровая панорама"
+                />
+              )}
+              <div className="cover-shade" />
+              <div className="cover-toolbar">
+                {panorama && (
+                  <button
+                    className="secondary"
+                    title="Переключить обложку"
+                    onClick={() => {
+                      setPanoramaOn((v) => {
+                        localStorage.setItem(
+                          "panorama:" + meta.id,
+                          v ? "0" : "1",
+                        );
+                        return !v;
+                      });
+                    }}
+                  >
+                    {panoramaOn ? "Обложка" : "Панорама"}
+                  </button>
+                )}
+              </div>
+              <div className="actions">
+                <button
+                  className={`primary-action ${busy || running ? "neutral" : action}`}
+                  disabled={
+                    running || (!busy && !playable) || (busy && !state?.Busy)
+                  }
+                  onClick={() => {
+                    if (busy) void api.cancel();
+                    else chooseAction(action);
+                  }}
+                  title={
+                    action === "play"
+                      ? "Локальный профиль без авторизации Microsoft"
+                      : undefined
+                  }
+                >
+                  {!busy && !running && action === "play" && (
+                    <Img name="imgPlayerPlay1" />
+                  )}
+                  <span>{actionLabel}</span>
+                </button>
+                <button
+                  className="square-action"
+                  title="Открыть папку сборки"
+                  aria-label="Открыть папку сборки"
+                  disabled={!installed || busy}
+                  onClick={() =>
+                    api.folder(meta.id).catch((e) => setError(errorText(e)))
+                  }
+                >
+                  <Img name="imgFolder" />
+                </button>
+                <button
+                  className={`square-action more ${options ? "expanded" : ""}`}
+                  title="Дополнительные действия"
+                  aria-label="Дополнительные действия"
+                  aria-expanded={options}
+                  disabled={!installed || blocked}
+                  onClick={() => setOptions((v) => !v)}
+                >
+                  <Img name="imgEllipsis1" />
+                  <CloseIcon />
+                </button>
+                <div
+                  className={`action-menu ${options ? "open" : ""}`}
+                  aria-hidden={!options}
+                >
+                  <button
+                    disabled={blocked || !options}
+                    onClick={() => chooseAction("verify")}
+                  >
+                    Проверить файлы
+                  </button>
+                  <button
+                    disabled={blocked || !options || !catalog.Online}
+                    onClick={() => chooseAction("repair_game")}
+                  >
+                    Восстановить игру
+                  </button>
+                  <button
+                    disabled={blocked || !options || !catalog.Online}
+                    onClick={() => chooseAction("reinstall")}
+                  >
+                    Переустановить
+                  </button>
+                  <button
+                    className="danger-text"
+                    disabled={blocked || !options}
+                    onClick={() => chooseAction("delete")}
+                  >
+                    Удалить
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="content-empty">
+              <Logo />
+              <h1>ECLYPS PACK</h1>
+              <p>
+                {loading
+                  ? "Получение списка сборок…"
+                  : catalog.Online
+                    ? "Выберите доступную сборку"
+                    : "Не удалось подключиться к репозиторию"}
+              </p>
+              {!loading && !catalog.Online && (
+                <button className="secondary" onClick={() => void refresh()}>
+                  Повторить подключение
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      </section>
+      <footer className="footer">
+        <div className="status">
+          <span
+            className={`status-dot ${catalog.Online ? (busy ? "yellow" : "green") : "offline"}`}
+          >
+            {catalog.Online && !busy && <Img name="imgCircle2" />}
+          </span>
+          <span>
+            {busy
+              ? stageNames[progress?.Stage || working] || "Выполняется"
+              : running
+                ? "Игра запущена"
+                : catalog.Online
+                  ? pack?.Status === "update_available"
+                    ? "Есть обновление"
+                    : pack?.Status === "not_installed"
+                      ? "Не установлена"
+                      : "Готово к запуску"
+                  : loading
+                    ? "Подключение"
+                    : "Нет подключения"}
+          </span>
+        </div>
+        <div className="progress-area">
+          {busy &&
+            (pTotal > 0 ? (
+              <>
+                <div className="progress-bar">
+                  <i style={{ width: percent + "%" }} />
+                </div>
+                <span>
+                  {Math.floor(percent)}% {progress?.Detail || ""}
+                </span>
+              </>
+            ) : (
+              <div className="progress-bar indeterminate">
+                <i />
+              </div>
+            ))}
+        </div>
+        <div className="memory">
+          <Img name="imgMemoryStick1" />
+          <span>
+            {prefs ? `${prefs.Settings.ram_gib}/${prefs.TotalRAM} GB` : "— GB"}
+          </span>
+        </div>
+        <div className="version">ECLYPS {prefs?.Version || "0.2.0"}</div>
+      </footer>
+      {profileOpen && (
+        <div className="profile-panel popover">
+          <h2>Профиль</h2>
+          <label>
+            Никнейм
+            <input
+              autoFocus
+              maxLength={16}
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void saveName();
+              }}
+              placeholder="Имя игрока"
+            />
+          </label>
+          <small>Локальный профиль · без Microsoft</small>
+          <button className="secondary accent" onClick={() => void saveName()}>
+            Сохранить
+          </button>
+        </div>
+      )}
+      {settingsOpen && prefs && (
+        <SettingsPanel
+          prefs={prefs}
+          busy={blocked}
+          save={async (s) => {
+            await save(s);
+            setSettingsOpen(false);
+            await refresh();
+          }}
+          close={() => setSettingsOpen(false)}
+          report={setError}
+          run={async (name, fn) => {
+            if (busyRef.current && !settingsOpen) return;
+            setWorking(name);
+            try {
+              await fn();
+            } catch (e) {
+              setError(errorText(e));
+            } finally {
+              setWorking("");
+              try {
+                setState(await api.state());
+              } catch {}
+            }
+          }}
+          confirm={setConfirm}
+        />
+      )}
+      {verification && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h2>Проверка файлов</h2>
+            <p>
+              Проверено: {verification.data.Total} · исправно:{" "}
+              {verification.data.Valid}
+            </p>
+            <p>
+              Отсутствует: {verification.data.Missing?.length || 0} · изменено:{" "}
+              {verification.data.Modified?.length || 0}
+            </p>
+            {[
+              ...(verification.data.Missing || []),
+              ...(verification.data.Modified || []),
+            ].length > 0 && (
+              <div className="file-list">
+                {[
+                  ...(verification.data.Missing || []),
+                  ...(verification.data.Modified || []),
+                ].map((f) => (
+                  <div key={f.path}>{f.path}</div>
+                ))}
+              </div>
+            )}
+            <p className="muted">
+              Восстановление затронет только управляемые папки сборки.
+            </p>
+            <div className="modal-actions">
+              <button
+                className="secondary"
+                onClick={() => setVerification(undefined)}
+              >
+                Закрыть
+              </button>
+              <button
+                className="secondary accent"
+                disabled={
+                  !catalog.Online ||
+                  blocked ||
+                  verification.data.Valid === verification.data.Total
+                }
+                onClick={() => {
+                  const id = verification.id;
+                  setVerification(undefined);
+                  void perform("repair", id);
+                }}
+              >
+                Восстановить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirm && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h2>{confirm.title}</h2>
+            <p>{confirm.description}</p>
+            <div className="modal-actions">
+              <button
+                className="secondary"
+                onClick={() => setConfirm(undefined)}
+              >
+                Отмена
+              </button>
+              <button
+                className={`secondary ${confirm.danger ? "danger" : "accent"}`}
+                onClick={() => {
+                  const run = confirm.run;
+                  setConfirm(undefined);
+                  run();
+                }}
+              >
+                {confirm.label}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {notice && (
+        <div className="toast" role="status">
+          {notice}
+          <button onClick={() => setNotice("")} aria-label="Закрыть">
+            ×
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="toast error" role="alert">
+          <div>
+            Операция не выполнена<small>{error}</small>
+          </div>
+          <button onClick={() => setError("")} aria-label="Закрыть">
+            ×
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}
+
+type PanelProps = {
+  prefs: Preferences;
+  busy: boolean;
+  save: (s: Settings) => Promise<void>;
+  close: () => void;
+  report: (s: string) => void;
+  run: (name: string, fn: () => Promise<void>) => Promise<void>;
+  confirm: (c: Confirm) => void;
+};
+function SettingsPanel({
+  prefs,
+  busy,
+  save,
+  close,
+  report,
+  run,
+  confirm,
+}: PanelProps) {
+  const [draft, setDraft] = useState(prefs.Settings);
+  const [args, setArgs] = useState((prefs.Settings.jvm_args || []).join("\n"));
+  const [java, setJava] = useState<JavaStatus>();
+  const [javaBusy, setJavaBusy] = useState(false);
+  const [javaError, setJavaError] = useState(false);
+  const [update, setUpdate] = useState<{ status: string; version: string }>({
+    status: "idle",
+    version: "",
+  });
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api
+      .java()
+      .then((s) => {
+        if (active) setJava(s);
+      })
+      .catch(() => {
+        if (active) setJavaError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const patch = (p: Partial<Settings>) => setDraft((v) => ({ ...v, ...p }));
+  async function javaCheck() {
+    setJavaBusy(true);
+    try {
+      setJava(await api.java(true));
+      setJavaError(false);
+    } catch (e) {
+      report(errorText(e));
+    } finally {
+      setJavaBusy(false);
+    }
+  }
+  function javaAction(action: "install" | "delete") {
+    void run(action + "_java", async () => {
+      setJavaBusy(true);
+      try {
+        setJava(await api.javaAction(action));
+      } finally {
+        setJavaBusy(false);
+      }
+    });
+  }
+  async function launcherUpdate() {
+    if (update.status === "ready") {
+      await run("restarting_launcher", () => api.restartLauncher());
+      return;
+    }
+    if (update.status === "available") {
+      await run("updating_launcher", async () => {
+        await api.updateLauncher();
+        setUpdate((v) => ({ ...v, status: "ready" }));
+      });
+      return;
+    }
+    await run("checking_launcher", async () => {
+      const version = await api.checkLauncher();
+      setUpdate({ status: version ? "available" : "current", version });
+    });
+  }
+  const javaText = !java
+    ? javaError
+      ? "Не удалось проверить"
+      : "Проверка…"
+    : java.Problem
+      ? "Повреждена"
+      : !java.Installed
+        ? "Не установлена"
+        : java.Checked
+          ? java.UpdateAvailable
+            ? "Доступно обновление"
+            : "Актуальна"
+          : "Установлена";
+  return (
+    <div className="settings-panel popover">
+      <div className="panel-heading">
+        <h2>Настройки</h2>
+        <button
+          className="icon-close"
+          aria-label="Закрыть настройки"
+          onClick={close}
+        >
+          ×
+        </button>
+      </div>
+      <div className="settings-scroll">
+        <section>
+          <h3>Оперативная память</h3>
+          <div className="label-row">
+            <span>Выделенная память</span>
+            <label className="ram-input">
+              <input
+                type="number"
+                min={1}
+                max={Math.max(1, prefs.TotalRAM - 2)}
+                value={draft.ram_gib}
+                onChange={(e) => patch({ ram_gib: Number(e.target.value) })}
+              />{" "}
+              ГБ
+            </label>
+          </div>
+          <input
+            className="range"
+            style={{
+              background: `linear-gradient(to right, var(--accent) ${Math.max(0, Math.min(100, ((draft.ram_gib - 1) / Math.max(1, prefs.TotalRAM - 3)) * 100))}%, #303141 0)`,
+            }}
+            type="range"
+            min={1}
+            max={Math.max(1, prefs.TotalRAM - 2)}
+            value={draft.ram_gib}
+            onChange={(e) => patch({ ram_gib: Number(e.target.value) })}
+          />
+          <div className="label-row muted">
+            <span>Всего: {prefs.TotalRAM} ГБ</span>
+            <button
+              className="text-button"
+              onClick={() => patch({ ram_gib: prefs.RecommendedRAM })}
+            >
+              Сбросить
+            </button>
+          </div>
+        </section>
+        <section>
+          <h3>Java</h3>
+          <div className="java-row">
+            <div>
+              <strong>Eclipse Temurin 21</strong>
+              <small>
+                {java?.Version || "Java Runtime Environment"}
+                {java?.Architecture ? ` · ${java.Architecture}` : ""}
+              </small>
+            </div>
+            <span
+              className={
+                java?.Checked && !java.UpdateAvailable ? "green-text" : "muted"
+              }
+            >
+              {javaText}
+            </span>
+          </div>
+          {java?.Latest && java.UpdateAvailable && (
+            <small>Новая версия: {java.Latest}</small>
+          )}
+          <div className="java-actions">
+            <button
+              className="secondary danger-text"
+              disabled={busy || javaBusy || !java?.Present}
+              onClick={() =>
+                confirm({
+                  title: "Удалить Java 21?",
+                  description:
+                    "Сборки не будут удалены. Java будет установлена снова при необходимости.",
+                  label: "Удалить",
+                  danger: true,
+                  run: () => javaAction("delete"),
+                })
+              }
+            >
+              Удалить
+            </button>
+            <button
+              className="secondary"
+              disabled={busy || javaBusy || (!java?.Installed && !javaError)}
+              onClick={() => void javaCheck()}
+            >
+              Проверить обновление
+            </button>
+            <button
+              className="secondary"
+              disabled={
+                busy ||
+                javaBusy ||
+                !java ||
+                (!java.Installed && java.Present) ||
+                (java.Installed && !java.UpdateAvailable)
+              }
+              onClick={() => javaAction("install")}
+            >
+              {java?.Installed ? "Обновить" : "Установить"}
+            </button>
+          </div>
+        </section>
+        <section>
+          <h3>Параметры запуска</h3>
+          <label>Сборщик мусора</label>
+          <div className="gc-options">
+            <button
+              className={draft.gc === "g1" ? "chosen" : ""}
+              onClick={() => patch({ gc: "g1" })}
+            >
+              G1GC <small>По умолчанию</small>
+            </button>
+            <button
+              className={draft.gc === "zgc" ? "chosen" : ""}
+              onClick={() => patch({ gc: "zgc" })}
+            >
+              Generational ZGC
+            </button>
+          </div>
+          <div className="label-row">
+            <label>Дополнительные аргументы JVM</label>
+            <button className="text-button" onClick={() => setArgs("")}>
+              Сбросить
+            </button>
+          </div>
+          <textarea
+            rows={2}
+            placeholder="Один аргумент в строке"
+            value={args}
+            onChange={(e) => setArgs(e.target.value)}
+          />
+        </section>
+        <section>
+          <h3>Репозиторий</h3>
+          <label>
+            Основной адрес
+            <input
+              type="url"
+              placeholder={prefs.DefaultRepositoryURL || "По умолчанию"}
+              value={draft.repository_url}
+              onChange={(e) => patch({ repository_url: e.target.value })}
+            />
+          </label>
+          <label>
+            Локальный адрес
+            <input
+              type="url"
+              placeholder={prefs.DefaultLocalRepositoryURL || "По умолчанию"}
+              value={draft.local_repository_url}
+              onChange={(e) => patch({ local_repository_url: e.target.value })}
+            />
+          </label>
+          <div className="label-row">
+            <span />
+            <button
+              className="text-button"
+              onClick={() =>
+                patch({ repository_url: "", local_repository_url: "" })
+              }
+            >
+              Сбросить адреса
+            </button>
+          </div>
+        </section>
+        <section className="launcher-update">
+          <div>
+            <h3>ECLYPS PACK</h3>
+            <small>
+              {update.status === "current"
+                ? "Установлена актуальная версия"
+                : update.status === "available"
+                  ? `Доступна ${update.version}`
+                  : update.status === "ready"
+                    ? "Готово к перезапуску"
+                    : `Версия ${prefs.Version}`}
+            </small>
+            {!prefs.UpdaterConfigured && (
+              <small>Канал обновлений не настроен</small>
+            )}
+          </div>
+          <button
+            className="secondary"
+            disabled={busy || !prefs.UpdaterConfigured}
+            onClick={() => void launcherUpdate()}
+          >
+            {update.status === "ready"
+              ? "Перезапустить"
+              : update.status === "available"
+                ? "Обновить лаунчер"
+                : "Проверить обновление"}
+          </button>
+        </section>
+      </div>
+      <div className="panel-footer">
+        <button className="secondary" onClick={close}>
+          Отмена
+        </button>
+        <button
+          className="secondary accent"
+          disabled={busy || saving}
+          onClick={async () => {
+            setSaving(true);
+            try {
+              await save({
+                ...draft,
+                jvm_args: args
+                  .split("\n")
+                  .map((x) => x.trim())
+                  .filter(Boolean),
+                repository_url: draft.repository_url.trim(),
+                local_repository_url: draft.local_repository_url.trim(),
+              });
+            } catch (e) {
+              report(errorText(e));
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          Сохранить
+        </button>
+      </div>
+    </div>
   );
 }

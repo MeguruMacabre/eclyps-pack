@@ -2,7 +2,9 @@ package launcher
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"time"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/download"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
@@ -31,6 +33,20 @@ func (s *Service) Launch(
 	instance, err := s.openInstance(id)
 	if err != nil {
 		return minecraft.ProcessStatus{}, err
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	connection, err := s.connect(checkCtx)
+	if err != nil {
+		return minecraft.ProcessStatus{}, fmt.Errorf("check for mandatory pack updates: %w", err)
+	}
+	latest, err := connection.Client.Latest(checkCtx, id)
+	if err != nil {
+		return minecraft.ProcessStatus{}, err
+	}
+	if latest.Metadata.Version != instance.Metadata.Version {
+		return minecraft.ProcessStatus{}, fmt.Errorf("pack update required: %s", latest.Metadata.Version)
 	}
 
 	return StartGame(

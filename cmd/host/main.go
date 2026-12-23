@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -13,19 +14,22 @@ import (
 )
 
 func main() {
+	dir := flag.String("instance", ".mc-test/host/ve-rune", "pack instance directory")
+	repository := flag.String("repository", "http://127.0.0.1:8080", "repository URL")
+	flag.Parse()
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
 		20*time.Minute,
 	)
 	defer cancel()
 
-	instance, err := pack.Open(".mc-test/host/ve-rune")
+	instance, err := pack.Open(*dir)
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	client, err := repoapi.NewClient(
-		"http://127.0.0.1:8080",
+		*repository,
 		os.Getenv("ECLYPS_ADMIN_KEY"),
 	)
 	if err != nil {

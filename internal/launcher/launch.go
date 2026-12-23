@@ -113,6 +113,11 @@ func StartGame(
 		fmt.Sprintf("-Xmx%dG", request.Settings.RAMGiB),
 	)
 
+	gcArgs, err := request.Settings.GC.JVMArgs()
+	if err != nil {
+		return minecraft.ProcessStatus{}, err
+	}
+	args = append(args, gcArgs...)
 	args = append(args, request.Settings.JVMArgs...)
 
 	command, err := builder.Build(minecraft.LaunchRequest{
