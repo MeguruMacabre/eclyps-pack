@@ -110,7 +110,7 @@ func (s *Service) localCatalog(cause error) (CatalogResult, error) {
 		}
 		dir := filepath.Join(s.options.InstancesDir, entry.Name())
 		manifest, err := pack.LoadManifest(filepath.Join(dir, "manifest.json"))
-		if err != nil || manifest.Validate() != nil {
+		if err != nil || manifest.Validate() != nil || manifest.Runtime == nil {
 			continue
 		}
 		status, version, problem := inspectLocal(dir, manifest.Metadata)

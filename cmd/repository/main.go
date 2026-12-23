@@ -38,6 +38,9 @@ func main() {
 	}
 
 	router := repository.NewRouter(adminKey, files, packs)
+	if updates := os.Getenv("ECLYPS_UPDATES_DIR"); updates != "" {
+		router.StaticFS("/updates", http.Dir(updates))
+	}
 
 	server := &http.Server{
 		Addr:              addr,

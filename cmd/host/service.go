@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	deploymentconfig "github.com/MeguruMacabre/eclyps-pack/config"
+	"github.com/MeguruMacabre/eclyps-pack/internal/download"
+	"github.com/MeguruMacabre/eclyps-pack/internal/selfupdate"
 	"github.com/syaniclauncher/minecraft-lib-golang/mcl"
 	"image/png"
 	"os"
@@ -14,6 +17,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +81,8 @@ type HostService struct {
 	progress State
 	cancel   context.CancelFunc
 	game     minecraft.ProcessManager
+	updater  *selfupdate.Manager
+	quit     func()
 }
 
 func newHost(dir string) (*HostService, error) {
@@ -88,7 +94,11 @@ func newHost(dir string) (*HostService, error) {
 		return nil, err
 	}
 	mem, _ := settings.TotalMemory()
-	cfg := Config{RepositoryURL: "http://127.0.0.1:8080", AdminKey: os.Getenv("ECLYPS_ADMIN_KEY"), RAMGiB: settings.DefaultRAM(mem), GC: settings.G1GC}
+	deployment, err := deploymentconfig.Load()
+	if err != nil {
+		return nil, err
+	}
+	cfg := Config{RepositoryURL: deployment.RepositoryURL, AdminKey: os.Getenv("ECLYPS_ADMIN_KEY"), RAMGiB: settings.DefaultRAM(mem), GC: settings.G1GC}
 	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
 	if err == nil {
 		if err := json.Unmarshal(data, &cfg); err != nil {
@@ -190,11 +200,6 @@ func (s *HostService) GetPack(id string) (LocalPack, error) {
 			m.Folders = append(m.Folders, f.Name())
 		}
 	}
-	for _, name := range i.Metadata.UpdateDirs {
-		if !contains(m.Folders, name) {
-			m.Folders = append(m.Folders, name)
-		}
-	}
 	sort.Strings(m.Folders)
 	for _, name := range []string{"icon.png", "cover.png"} {
 		if entry, err := pack.ReadArtwork(i, name); err == nil && entry != nil {
@@ -253,6 +258,9 @@ func (s *HostService) Create(d Draft) (LocalPack, error) {
 	}
 	if d.Minecraft != "1.21.1" || !exactLoader.MatchString(d.Loader) {
 		return LocalPack{}, fmt.Errorf("choose Minecraft 1.21.1 and exact NeoForge 21.1.x")
+	}
+	if _, err := host.NextVersion(d.Version); err != nil {
+		return LocalPack{}, err
 	}
 	meta := pack.Metadata{ID: id + "-" + pack.Platform(), Name: strings.TrimSpace(d.Name), Version: d.Version, MinecraftVersion: d.Minecraft, Loader: "neoforge", LoaderVersion: d.Loader, JavaMajor: 21, ProfileID: "neoforge-" + d.Loader, Platform: pack.Platform(), UpdateDirs: []string{"mods", "kubejs"}}
 	if err := (pack.Manifest{Metadata: meta}).Validate(); err != nil {
@@ -315,7 +323,7 @@ func (s *HostService) Save(id string, d Draft) (LocalPack, error) {
 		return LocalPack{}, err
 	}
 	i.Metadata.Name = strings.TrimSpace(d.Name)
-	i.Metadata.Version = d.Version
+	// The next release version is assigned during publication.
 	i.Metadata.UpdateDirs = d.UpdateDirs
 	if err := (pack.Manifest{Metadata: i.Metadata}).Validate(); err != nil {
 		return LocalPack{}, err
@@ -349,15 +357,11 @@ func (s *HostService) Reload(id string) (Preview, error) {
 	if err != nil {
 		return Preview{}, err
 	}
-	client, err := s.client()
+	p, err := host.PreviewLocal(ctx, i)
 	if err != nil {
 		return Preview{}, err
 	}
-	p, err := host.Preview(ctx, i, client)
-	if err != nil {
-		return Preview{}, err
-	}
-	r := Preview{Changed: p.Previous == nil || p.MetadataChanged || len(p.Publication.Added)+len(p.Publication.Modified)+len(p.Publication.Removed) > 0, Conflict: p.VersionConflict, Added: len(p.Publication.Added), Modified: len(p.Publication.Modified), Removed: len(p.Publication.Removed)}
+	r := Preview{Changed: p.Changed(), Conflict: false, Added: len(p.Publication.Added), Modified: len(p.Publication.Modified), Removed: len(p.Publication.Removed)}
 	if p.Previous != nil {
 		r.Published = p.Previous.Metadata.Version
 	}
@@ -377,14 +381,7 @@ func (s *HostService) Publish(id string) error {
 	if err != nil {
 		return err
 	}
-	p, err := host.Preview(ctx, i, client)
-	if err != nil {
-		return err
-	}
-	if p.VersionConflict {
-		return fmt.Errorf("increase pack version before publication")
-	}
-	_, err = host.Publish(ctx, i, client, func(p host.PublishProgress) { s.report(p.Stage+" · "+p.File, int64(p.Processed), int64(p.Total)) })
+	_, err = host.PublishVersioned(ctx, i, client, func(p host.PublishProgress) { s.report(p.Stage+" · "+p.File, int64(p.Processed), int64(p.Total)) })
 	return err
 }
 func (s *HostService) Prepare(id string) error {
@@ -500,5 +497,94 @@ func (s *HostService) OpenFolder(id string, test bool) error {
 func (s *HostService) LoaderVersions() ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return mcl.NeoForge.LoaderVersions(ctx, "1.21.1", true)
+	versions, err := mcl.NeoForge.LoaderVersions(ctx, "1.21.1", true)
+	path := filepath.Join(s.dir, "loader-versions.json")
+	if err == nil && len(versions) > 0 {
+		sort.Slice(versions, func(i, j int) bool {
+			a, _ := strconv.Atoi(strings.TrimPrefix(versions[i], "21.1."))
+			b, _ := strconv.Atoi(strings.TrimPrefix(versions[j], "21.1."))
+			return a > b
+		})
+		data, _ := json.Marshal(versions)
+		_ = os.WriteFile(path, data, 0600)
+		return versions, nil
+	}
+	if data, e := os.ReadFile(path); e == nil && json.Unmarshal(data, &versions) == nil && len(versions) > 0 {
+		return versions, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("NeoForge versions unavailable")
+}
+
+func (s *HostService) Pull(id string) (string, error) {
+	ctx, finish, err := s.begin("Синхронизация с Repository")
+	if err != nil {
+		return "", err
+	}
+	defer finish()
+	i, err := s.open(id)
+	if err != nil {
+		return "", err
+	}
+	c, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	return host.Pull(ctx, i, c, s.report)
+}
+func (s *HostService) Copy(id string) (LocalPack, error) {
+	ctx, finish, err := s.begin("Копирование")
+	if err != nil {
+		return LocalPack{}, err
+	}
+	defer finish()
+	i, err := s.open(id)
+	if err != nil {
+		return LocalPack{}, err
+	}
+	copy, err := host.Copy(ctx, i)
+	if err != nil {
+		return LocalPack{}, err
+	}
+	return s.GetPack(copy.Metadata.ID)
+}
+
+func (s *HostService) Version() string { return appVersion }
+func (s *HostService) CheckUpdate() (string, error) {
+	if s.updater == nil {
+		return "", fmt.Errorf("update channel not configured")
+	}
+	ctx, finish, err := s.begin("Проверка обновления Host")
+	if err != nil {
+		return "", err
+	}
+	defer finish()
+	m, err := s.updater.Check(ctx)
+	if err != nil || m == nil {
+		return "", err
+	}
+	return m.Version, nil
+}
+func (s *HostService) InstallUpdate() error {
+	if s.updater == nil {
+		return fmt.Errorf("update channel not configured")
+	}
+	ctx, finish, err := s.begin("Обновление Host")
+	if err != nil {
+		return err
+	}
+	defer finish()
+	path, err := s.updater.Download(ctx, func(p download.Progress) { s.report("Установщик", p.Downloaded, p.Total) })
+	if err != nil {
+		return err
+	}
+	if err := s.updater.Start(ctx, path); err != nil {
+		return err
+	}
+	if s.quit != nil {
+		s.quit()
+	}
+	return nil
 }

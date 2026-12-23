@@ -112,6 +112,8 @@ function call<T>(name: string, ...args: unknown[]): Promise<T> {
 }
 
 export const api = {
+  defaultCover: () => call<string>("GetDefaultCover"),
+  setDefaultCover: (value:string) => call<void>("SetDefaultCover",value),
   preferences: () => call<Preferences>("GetPreferences"),
   save: (s: Settings) => call<void>("SaveSettings", s),
   catalog: () => call<Catalog>("GetCatalog"),

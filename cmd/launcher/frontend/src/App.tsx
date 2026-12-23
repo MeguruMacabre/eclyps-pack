@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Window, Events, Updater } from "@wailsio/runtime";
+import { Window } from "@wailsio/runtime";
 import {
   api,
   type Action,
@@ -187,6 +187,7 @@ type Confirm = {
 
 export default function App() {
   const [prefs, setPrefs] = useState<Preferences>();
+  const [defaultCover,setDefaultCover]=useState(design+"imgContent.png");
   const [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
   const [selected, setSelected] = useState("");
   const [state, setState] = useState<State>();
@@ -196,6 +197,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [options, setOptions] = useState(false);
   const [notice, setNotice] = useState("");
+  const [availableUpdate,setAvailableUpdate]=useState("");
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<Confirm>();
   const [verification, setVerification] = useState<{
@@ -206,10 +208,6 @@ export default function App() {
   const [panoramaOn, setPanoramaOn] = useState(false);
   const [launchWanted, setLaunchWanted] = useState(false);
   const [nickname, setNickname] = useState("");
-  const [updateProgress, setUpdateProgress] = useState({
-    written: 0,
-    total: 0,
-  });
   const refreshing = useRef(false),
     busyRef = useRef(false);
   const pack = catalog.Items?.find((p) => p.Remote.metadata.id === selected);
@@ -234,13 +232,13 @@ export default function App() {
           : c.Items[0]?.Remote.metadata.id || "",
       );
     } catch (e) {
-      setError(errorText(e));
-      setCatalog((c) => ({ ...c, Online: false }));
+      if(!String(e).includes("operation in progress")){setError(errorText(e));setCatalog((c) => ({ ...c, Online: false }));}
     } finally {
       refreshing.current = false;
       setLoading(false);
     }
   }, []);
+  useEffect(()=>{if(!prefs?.UpdaterConfigured)return;let active=true;const check=async()=>{if(busyRef.current)return;try{const v=await api.checkLauncher();if(active)setAvailableUpdate(v)}catch{}};const first=setTimeout(check,3000);const timer=setInterval(check,300000);return()=>{active=false;clearTimeout(first);clearInterval(timer)}},[prefs?.UpdaterConfigured]);
   const syncPrefs = useCallback(async () => {
     try {
       setPrefs(await api.preferences());
@@ -250,6 +248,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     void syncPrefs();
+    void api.defaultCover().then(v=>setDefaultCover(v||design+"imgContent.png")).catch(()=>{});
     void refresh();
     let alive = true;
     let inFlight = false;
@@ -275,20 +274,12 @@ export default function App() {
   useEffect(() => {
     const timer = setInterval(() => {
       if (!busyRef.current) void refresh();
-    }, 30000);
+    }, 5000);
     return () => clearInterval(timer);
   }, [refresh]);
   useEffect(() => {
-    busyRef.current = busy || running || settingsOpen;
+    busyRef.current = busy || settingsOpen;
   }, [busy, running, settingsOpen]);
-  useEffect(
-    () =>
-      Events.On(Updater.Events.DownloadProgress, (e) => {
-        const p = e.data as { written: number; total: number };
-        setUpdateProgress(p);
-      }),
-    [],
-  );
   useEffect(() => {
     setOptions(false);
     setPanorama(undefined);
@@ -422,13 +413,13 @@ export default function App() {
   const stepProgress = progress?.Stage === "java" || progress?.Stage === "game";
   const pTotal =
     working === "updating_launcher"
-      ? updateProgress.total
+      ? state?.Progress.StepTotal || 0
       : stepProgress
         ? progress?.StepTotal || 0
         : progress?.TotalBytes || progress?.Total || 0;
   const pCurrent =
     working === "updating_launcher"
-      ? updateProgress.written
+      ? state?.Progress.StepCurrent || 0
       : stepProgress
         ? progress?.StepCurrent || 0
         : progress?.TotalBytes
@@ -522,12 +513,8 @@ export default function App() {
             <div className="side-status">Подключение…</div>
           ) : catalog.Items.length === 0 ? (
             <div className="side-status">
-              {catalog.Online
-                ? "Доступных сборок нет"
-                : "Репозиторий недоступен"}
-              <button className="secondary" onClick={() => void refresh()}>
-                Повторить
-              </button>
+              {catalog.Online ? "Пусто" : "Репозиторий недоступен"}
+              {!catalog.Online && <button className="secondary" onClick={() => void refresh()}>Повторить</button>}
             </div>
           ) : (
             catalog.Items.map((item) => {
@@ -580,11 +567,7 @@ export default function App() {
             <>
               <Art
                 entry={meta.cover}
-                fallback={
-                  meta.id.startsWith("ve-rune")
-                    ? design + "imgContent.png"
-                    : undefined
-                }
+                fallback={defaultCover}
                 className="cover"
               />
               {panorama && panoramaOn && <Panorama capture={panorama} />}
@@ -708,22 +691,7 @@ export default function App() {
               </div>
             </>
           ) : (
-            <div className="content-empty">
-              <Logo />
-              <h1>ECLYPS PACK</h1>
-              <p>
-                {loading
-                  ? "Получение списка сборок…"
-                  : catalog.Online
-                    ? "Выберите доступную сборку"
-                    : "Не удалось подключиться к репозиторию"}
-              </p>
-              {!loading && !catalog.Online && (
-                <button className="secondary" onClick={() => void refresh()}>
-                  Повторить подключение
-                </button>
-              )}
-            </div>
+            <><img className="cover" src={defaultCover} draggable={false} alt="" />{!catalog.Online && !loading && <div className="platform-warning">Нет соединения с Repository</div>}</>
           )}
         </section>
       </section>
@@ -773,7 +741,7 @@ export default function App() {
             {prefs ? `${prefs.Settings.ram_gib}/${prefs.TotalRAM} GB` : "— GB"}
           </span>
         </div>
-        <div className="version">ECLYPS {prefs?.Version || "0.3.0"}</div>
+        <div className="version">{availableUpdate?<button className="text-button" onClick={()=>setSettingsOpen(true)} title="Доступно обновление">↑ ECLYPS {availableUpdate}</button>:<>ECLYPS {prefs?.Version || "0.4.0"}</>}</div>
       </footer>
       {profileOpen && (
         <div className="profile-panel popover">
@@ -799,6 +767,8 @@ export default function App() {
       )}
       {settingsOpen && prefs && (
         <SettingsPanel
+          defaultCover={defaultCover}
+          setDefaultCover={setDefaultCover}
           prefs={prefs}
           busy={blocked}
           save={async (s) => {
@@ -928,6 +898,8 @@ export default function App() {
 }
 
 type PanelProps = {
+ defaultCover: string;
+ setDefaultCover: (v:string)=>void;
   prefs: Preferences;
   busy: boolean;
   save: (s: Settings) => Promise<void>;
@@ -937,6 +909,7 @@ type PanelProps = {
   confirm: (c: Confirm) => void;
 };
 function SettingsPanel({
+  defaultCover,setDefaultCover,
   prefs,
   busy,
   save,
@@ -1036,6 +1009,7 @@ function SettingsPanel({
         </button>
       </div>
       <div className="settings-scroll">
+        <section className="default-cover-setting"><h3>Фон по умолчанию</h3><div className="cover-settings-row"><img src={defaultCover} alt="Фон"/><label className="secondary">Выбрать PNG<input type="file" accept="image/png" disabled={busy} onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>12*1024*1024)throw Error("Файл слишком большой");const data=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(f)});await api.setDefaultCover(data);setDefaultCover(data)}catch(e){report(errorText(e))}}}/></label><button className="secondary" disabled={busy} onClick={()=>void api.setDefaultCover("").then(()=>setDefaultCover(design+"imgContent.png")).catch(e=>report(errorText(e)))}>Сбросить</button></div></section>
         <section>
           <h3>Оперативная память</h3>
           <div className="label-row">
@@ -1203,7 +1177,7 @@ function SettingsPanel({
                 : update.status === "available"
                   ? `Доступна ${update.version}`
                   : update.status === "ready"
-                    ? "Готово к перезапуску"
+                    ? "Установщик готов"
                     : `Версия ${prefs.Version}`}
             </small>
             {!prefs.UpdaterConfigured && (
@@ -1216,7 +1190,7 @@ function SettingsPanel({
             onClick={() => void launcherUpdate()}
           >
             {update.status === "ready"
-              ? "Перезапустить"
+              ? "Установить обновление"
               : update.status === "available"
                 ? "Обновить лаунчер"
                 : "Проверить обновление"}

@@ -1,40 +1,21 @@
 package main
 
 import (
-	"embed"
 	"encoding/json"
 	"errors"
+	deploymentconfig "github.com/MeguruMacabre/eclyps-pack/config"
 	"os"
 	"path/filepath"
 	"runtime"
 )
 
-//go:embed config/*.json
-var deploymentAssets embed.FS
+var appVersion = "0.4.0"
 
-var appVersion = "0.3.0"
-
-type deployment struct {
-	RepositoryURL      string `json:"repository_url"`
-	LocalRepositoryURL string `json:"local_repository_url"`
-	UpdateEndpoint     string `json:"update_endpoint"`
-	UpdatePublicKey    string `json:"update_public_key"`
-}
+type deployment = deploymentconfig.Config
 
 func loadDeployment(dataDir string) (deployment, error) {
-	var config deployment
-	data, err := deploymentAssets.ReadFile("config/deployment.json")
+	config, err := deploymentconfig.Load()
 	if err != nil {
-		return config, err
-	}
-	if err := json.Unmarshal(data, &config); err != nil {
-		return config, err
-	}
-	if data, err := deploymentAssets.ReadFile("config/deployment.local.json"); err == nil {
-		if err := json.Unmarshal(data, &config); err != nil {
-			return config, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
 		return config, err
 	}
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
@@ -45,7 +26,7 @@ func loadDeployment(dataDir string) (deployment, error) {
 		RepositoryURL      string `json:"repository_url"`
 		LocalRepositoryURL string `json:"local_repository_url"`
 	}
-	data, err = os.ReadFile(path)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		addresses.RepositoryURL, addresses.LocalRepositoryURL = config.RepositoryURL, config.LocalRepositoryURL
 		data, err = json.MarshalIndent(addresses, "", "  ")

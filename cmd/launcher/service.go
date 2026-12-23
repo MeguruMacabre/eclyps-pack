@@ -15,8 +15,8 @@ import (
 	"github.com/MeguruMacabre/eclyps-pack/internal/java"
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
+	"github.com/MeguruMacabre/eclyps-pack/internal/selfupdate"
 	"github.com/MeguruMacabre/eclyps-pack/internal/settings"
-	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 type DesktopService struct {
@@ -24,7 +24,9 @@ type DesktopService struct {
 	core       *launcher.Service
 	dataDir    string
 	deployment deployment
-	updater    *updater.Updater
+	updater    *selfupdate.Manager
+	updatePath string
+	quit       func()
 	mu         sync.Mutex
 	busy       string
 	cancel     context.CancelFunc
@@ -265,7 +267,13 @@ func (s *DesktopService) InstallLauncherUpdate() error {
 		return err
 	}
 	defer finish()
-	return s.updater.DownloadAndInstall(ctx)
+	path, err := s.updater.Download(ctx, func(p download.Progress) {
+		s.report(launcher.InstallProgress{Stage: "updating_launcher", StepCurrent: p.Downloaded, StepTotal: p.Total, Detail: "Установщик"})
+	})
+	if err == nil {
+		s.updatePath = path
+	}
+	return err
 }
 
 func (s *DesktopService) RestartLauncher() error {
@@ -277,7 +285,13 @@ func (s *DesktopService) RestartLauncher() error {
 		return err
 	}
 	defer finish()
-	return s.updater.Restart(ctx)
+	if err := s.updater.Start(ctx, s.updatePath); err != nil {
+		return err
+	}
+	if s.quit != nil {
+		s.quit()
+	}
+	return nil
 }
 
 func (s *DesktopService) GetPanorama(id string) (string, error) {

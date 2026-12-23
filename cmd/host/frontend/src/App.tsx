@@ -57,7 +57,7 @@ const initial = (): Draft => ({
   Name: "",
   Version: "1.0.0",
   Minecraft: "1.21.1",
-  Loader: "21.1.209",
+  Loader: "",
   UpdateDirs: ["mods", "kubejs"],
   Icon: "",
   Cover: "",
@@ -133,12 +133,13 @@ function defaultArt() {
   );
 }
 export default function App() {
+  const [version,setVersion]=useState("0.4.0");
   const [list, setList] = useState<Meta[]>([]);
   const [local, setLocal] = useState<Local>();
   const [draft, setDraft] = useState<Draft>(initial);
   const [selected, setSelected] = useState("");
   const [platform, setPlatform] = useState("");
-  const [loaders, setLoaders] = useState<string[]>(["21.1.209"]);
+  const [loaders, setLoaders] = useState<string[]>([]);
   const [config, setConfig] = useState<Config>();
   const [state, setState] = useState<State>();
   const [working, setWorking] = useState("");
@@ -174,15 +175,15 @@ export default function App() {
       Cover: "",
     });
     setDirty(false);
-    setPreview(undefined);
+    setPreview(p.Prepared ? await call<Preview>("Reload", id) : undefined);
     setMenu(false);
   }
   function create() {
     void call<string[]>("LoaderVersions")
       .then((v) => {
-        if (v?.length) setLoaders(v);
+        if (v?.length) { setLoaders(v); setDraft(d => d.Loader ? d : {...d, Loader: v[0]}); }
       })
-      .catch(() => {});
+      .catch(e => setError(String(e)));
     setLocal(undefined);
     setSelected("");
     setDraft(initial());
@@ -194,10 +195,11 @@ export default function App() {
     void (async () => {
       try {
         setPlatform(await call<string>("Platform"));
+        setVersion(await call<string>("Version"));
         setConfig(await call<Config>("GetConfig"));
         const values = await call<Meta[]>("GetList");
         setList(values || []);
-        if (values?.length) await select(values[0].id);
+        if (values?.length) await select(values[0].id); else create();
       } catch (e) {
         setError(String(e));
       }
@@ -298,9 +300,8 @@ export default function App() {
   }
   const image = draft.Icon === "remove" ? "" : draft.Icon || local?.Icon;
   const cover = draft.Cover === "remove" ? "" : draft.Cover || local?.Cover;
-  const folders = Array.from(
-    new Set([...(local?.Folders || []), ...draft.UpdateDirs]),
-  ).sort();
+  function pull() { setConfirm({title:"Заменить локальную сборку?",description:"Будет скачана последняя опубликованная версия. Локальные файлы и несохранённые настройки будут заменены; копия сохранённых файлов останется в .backups.",run:()=>void run("Синхронизация",async()=>{const backup=await call<string>("Pull",selected);await refreshList();await select(selected);setMessage("Резервная копия: "+backup);})}); }
+  const folders = (local?.Folders || []).slice().sort();
   const progress = state?.Total
     ? Math.round((state.Current / state.Total) * 100)
     : 0;
@@ -440,6 +441,7 @@ export default function App() {
                 </label>
               </div>
               <div className="bottom">
+                <Btn icon="reload" disabled={disabled} onClick={()=>void run("Проверка обновления Host",async()=>{const v=await call<string>("CheckUpdate");if(!v){setMessage("Host актуален");return}setConfirm({title:"Обновить Host до "+v+"?",description:"Будет скачан подписанный установщик. Локальные данные останутся.",run:()=>void run("Обновление Host",async()=>{await call("InstallUpdate")})})})}>Обновление Host</Btn>
                 <Btn
                   icon="save"
                   cls="accent"
@@ -480,6 +482,7 @@ export default function App() {
                     <span>Иконка</span>
                   </label>
                   <div className="art-label">
+                    {cover && <img className="cover-preview" src={cover} alt="Обложка" />}
                     <label className="upload-text">
                       <Icon name="image" size={16} />{" "}
                       {cover ? "Заменить обложку" : "Выбрать обложку"}
@@ -495,10 +498,11 @@ export default function App() {
                     <button
                       className="muted text"
                       disabled={disabled}
-                      onClick={() => edit({ Icon: "remove", Cover: "remove" })}
+                      onClick={() => edit({ Icon: "remove" })}
                     >
-                      По умолчанию
+                      Сброс иконки
                     </button>
+                    <button className="muted text" disabled={disabled} onClick={() => edit({Cover:"remove"})}>Сброс обложки</button>
                   </div>
                 </div>
                 <div className="fields">
@@ -515,7 +519,7 @@ export default function App() {
                     Версия сборки
                     <input
                       value={draft.Version}
-                      disabled={disabled}
+                      disabled={disabled || !!selected}
                       onChange={(e) => edit({ Version: e.target.value })}
                     />
                   </label>
@@ -606,16 +610,16 @@ export default function App() {
                       }
                     >
                       {dirty
-                        ? "Сохраните изменения"
+                        ? "Есть несохранённые изменения"
                         : !local?.Prepared
                           ? "Игровые файлы не подготовлены"
                           : preview?.Conflict
-                            ? "Измените версию сборки"
+                            ? "Есть изменения для публикации"
                             : preview?.Changed
                               ? "Есть изменения для публикации"
                               : preview
                                 ? "Опубликовано"
-                                : "Нажмите обновить для проверки"}
+                                : "Готово к публикации"}
                     </span>
                     {preview?.Published && (
                       <span className="muted">
@@ -630,15 +634,15 @@ export default function App() {
                       cls="accent"
                       disabled={
                         disabled ||
-                        dirty ||
                         !local?.Prepared ||
-                        !preview?.Changed ||
-                        preview.Conflict
+                        (!dirty && preview?.Changed === false)
                       }
                       onClick={() =>
                         void run("Публикация", async () => {
+                          if (dirty) await call("Save", selected, draft);
                           await call("Publish", selected);
-                          setPreview(await call<Preview>("Reload", selected));
+                          await refreshList();
+                          await select(selected);
                           setMessage("Сборка опубликована");
                         })
                       }
@@ -673,14 +677,15 @@ export default function App() {
                       icon="reload"
                       cls="square"
                       title="Проверить изменения"
-                      disabled={disabled || dirty || !local?.Prepared}
+                      disabled={disabled || !local?.Prepared}
                       onClick={() =>
                         void run("Проверка", async () => {
-                          await select(selected);
+                          setLocal(await call<Local>("GetPack", selected));
                           setPreview(await call<Preview>("Reload", selected));
                         })
                       }
                     />
+                    <Btn icon="sync" cls="square" title="Скачать опубликованную сборку" disabled={disabled} onClick={pull}/>
                     <Btn
                       icon="folder"
                       cls="square"
@@ -701,6 +706,7 @@ export default function App() {
                       />
                       {menu && (
                         <div className="menu">
+                          <Btn icon="plus" onClick={()=>void run("Копирование",async()=>{if(dirty) await call("Save",selected,draft);const p=await call<Local>("Copy",selected);await refreshList();await select(p.Metadata.id);})}>Копировать сборку</Btn>
                           <Btn
                             icon="reload"
                             onClick={() => action("Prepare", "Подготовка игры")}
@@ -837,7 +843,7 @@ export default function App() {
           </>
         )}
         <span className="spacer" />
-        <span>HOST 0.3.0</span>
+        <span>HOST {version}</span>
       </footer>
       {confirm && (
         <div className="backdrop">
@@ -849,7 +855,7 @@ export default function App() {
                 Отмена
               </Btn>
               <Btn
-                icon="trash"
+                icon="check"
                 cls="danger"
                 onClick={() => {
                   const cb = confirm.run;
@@ -857,7 +863,7 @@ export default function App() {
                   cb();
                 }}
               >
-                Удалить
+                Подтвердить
               </Btn>
             </div>
           </div>

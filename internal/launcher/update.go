@@ -3,9 +3,11 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
@@ -57,6 +59,9 @@ func PlanUpdate(
 		return UpdatePlan{}, err
 	}
 	changes := pack.PlanUpdate(installed, published)
+	if err := reconcileManaged(ctx, instance, installed, published, &changes); err != nil {
+		return UpdatePlan{}, err
+	}
 
 	next := buildUpdatedManifest(
 		installed,
@@ -132,4 +137,39 @@ func runtimeChanged(
 		installed.LoaderVersion != published.LoaderVersion ||
 		installed.JavaMajor != published.JavaMajor ||
 		installed.ProfileID != published.ProfileID
+}
+
+func reconcileManaged(ctx context.Context, i pack.Instance, old, new pack.Manifest, changes *pack.Changes) error {
+	root, err := os.OpenRoot(i.PackDir())
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dirs := map[string]bool{}
+	for _, d := range new.Metadata.UpdateDirs {
+		dirs[d] = true
+	}
+	previous := map[string]pack.FileEntry{}
+	for _, f := range old.Files {
+		previous[f.Path] = f
+	}
+	for _, f := range new.Files {
+		top, _, ok := strings.Cut(f.Path, "/")
+		if !ok || !dirs[top] {
+			continue
+		}
+		prior, owned := previous[f.Path]
+		if !owned || !sameContent(prior, f) {
+			continue
+		}
+		actual, exists, err := readLocalFile(ctx, root, f.Path)
+		if err != nil {
+			return err
+		}
+		if !exists || !sameContent(actual, f) {
+			changes.Modified = append(changes.Modified, pack.ModifiedFile{Previous: prior, Current: f})
+			changes.Unchanged--
+		}
+	}
+	return nil
 }

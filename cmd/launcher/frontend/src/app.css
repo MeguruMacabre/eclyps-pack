@@ -1165,3 +1165,15 @@ textarea {
     margin: 5px 0;
   }
 }
+
+html,body,#root,#root *{-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important}
+#root input,#root textarea{-webkit-user-select:text!important;user-select:text!important}
+.more-group .action-menu{bottom:0;width:278px;max-width:278px;padding:10px 16px 76px;border-radius:8px;z-index:1}
+.more-group.expanded>.more{position:relative;z-index:2;background:transparent;border-radius:8px}
+.more-group .action-menu button{height:48px;min-height:48px;gap:14px;font-size:17px;border-bottom:1px solid #ffffff12;padding:0 6px}
+.more-group .action-menu button svg{width:24px;height:24px;flex-shrink:0}
+.more-group .action-menu button:last-child{border-bottom:1px solid #ffffff12}
+.cover-settings-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cover-settings-row img{width:108px;height:60px;object-fit:cover;border-radius:6px}
+.cover-settings-row label{cursor:pointer;position:relative;display:inline-flex;align-items:center}
+.cover-settings-row input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}

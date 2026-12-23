@@ -45,6 +45,9 @@ func Catalog(
 	items := make([]CatalogItem, 0, len(entries))
 
 	for _, entry := range entries {
+		if !entry.Prepared {
+			continue
+		}
 		if !pack.ValidID(entry.Metadata.ID) {
 			return nil, fmt.Errorf(
 				"invalid pack ID: %s",
@@ -74,11 +77,7 @@ func Catalog(
 		}
 
 		if !item.Compatible {
-			if !entry.Prepared {
-				item.Problem = "Host must publish the game runtime"
-			} else {
-				item.Problem = "Incompatible platform: " + entry.Metadata.Platform
-			}
+			item.Problem = "Несовместимая платформа: " + entry.Metadata.Platform
 		}
 		item.InstalledAt = installedAt(dir)
 		items = append(items, item)

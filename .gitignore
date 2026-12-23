@@ -45,3 +45,9 @@ node_modules/
 /cmd/host/.task/
 
 /cmd/host/frontend/node_modules
+
+/updates/
+/config/release-private.key
+/config/release-private.key.*
+/installers/generated/
+/release/

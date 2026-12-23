@@ -33,6 +33,14 @@ func Publish(
 	client *repoapi.Client,
 	report func(PublishProgress),
 ) (PublishResult, error) {
+	manifest, err := pack.ScanRelease(ctx, instance)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	return publishManifest(ctx, instance, client, manifest, nil, report)
+}
+
+func publishManifest(ctx context.Context, instance pack.Instance, client *repoapi.Client, manifest pack.Manifest, known map[string]bool, report func(PublishProgress)) (PublishResult, error) {
 	var progress PublishProgress
 	var mu sync.Mutex
 
@@ -64,11 +72,6 @@ func Publish(
 	}
 
 	updateProgress("scanning", "", 0, 0, 0)
-
-	manifest, err := pack.ScanRelease(ctx, instance)
-	if err != nil {
-		return PublishResult{}, fmt.Errorf("scan pack: %w", err)
-	}
 
 	if err := manifest.Validate(); err != nil {
 		return PublishResult{}, fmt.Errorf("validate manifest: %w", err)
@@ -111,9 +114,13 @@ func Publish(
 		group.Go(func() error {
 			entry := job.entry
 			updateProgress("checking", entry.Path, 0, 0, 0)
-			exists, err := client.HasFile(groupCtx, entry.SHA256)
-			if err != nil {
-				return err
+			exists := known[entry.SHA256]
+			if !exists {
+				var err error
+				exists, err = client.HasFile(groupCtx, entry.SHA256)
+				if err != nil {
+					return err
+				}
 			}
 			if exists {
 				updateProgress("reused", entry.Path, job.count, 0, job.count)

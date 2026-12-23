@@ -655,3 +655,9 @@ footer {
   left: 18.28px;
   top: 21.1px;
 }
+
+html,body,#root,#root *{-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important}
+#root input,#root textarea{-webkit-user-select:text!important;user-select:text!important}
+.cover-preview{width:150px;height:68px;object-fit:cover;border-radius:7px;display:block}
+.bottom .square{flex-shrink:0}
+.bottom{gap:7px}

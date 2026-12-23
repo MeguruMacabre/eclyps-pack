@@ -1,0 +1,52 @@
+name: Build installers
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (X.Y.Z)
+        required: true
+        default: '0.4.0'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: windows-amd64}
+          - {runner: ubuntu-24.04, target: windows-arm64}
+          - {runner: ubuntu-24.04, target: linux-amd64}
+          - {runner: ubuntu-24.04-arm, target: linux-arm64}
+          - {runner: macos-15, target: darwin-arm64}
+          - {runner: macos-15-intel, target: darwin-amd64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - if: startsWith(matrix.target, 'windows')
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - if: startsWith(matrix.target, 'linux')
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev pkg-config
+      - env:
+          ECLYPS_VERSION: ${{ inputs.version }}
+          ECLYPS_DEPLOYMENT_JSON: ${{ secrets.ECLYPS_DEPLOYMENT_JSON }}
+        run: |
+          if [ -n "$ECLYPS_DEPLOYMENT_JSON" ]; then
+            printf '%s' "$ECLYPS_DEPLOYMENT_JSON" > config/deployment.local.json
+          fi
+          ./scripts/release.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eclyps-${{ matrix.target }}
+          path: |
+            release/${{ matrix.target }}/*-setup.exe
+            release/${{ matrix.target }}/*.pkg
+            release/${{ matrix.target }}/*.deb
+            release/${{ matrix.target }}/eclyps-repository*
+          if-no-files-found: error

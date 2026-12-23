@@ -45,50 +45,16 @@ func CheckUpdateConflicts(
 		}
 	}
 
+	// Files recorded in the installed manifest are owned by the pack.
+	// Enabled update directories are authoritative; unrelated user files remain untouched.
 	for _, change := range plan.Changes.Modified {
-		actual, exists, err := readLocalFile(
-			ctx,
-			root,
-			change.Previous.Path,
-		)
-		if err != nil {
+		if _, _, err := readLocalFile(ctx, root, change.Previous.Path); err != nil {
 			return nil, err
 		}
-
-		if !exists {
-			continue
-		}
-
-		if sameContent(actual, change.Previous) ||
-			sameContent(actual, change.Current) {
-			continue
-		}
-
-		conflicts = append(conflicts, UpdateConflict{
-			Path:   change.Previous.Path,
-			Reason: "managed file was modified locally",
-		})
 	}
-
 	for _, entry := range plan.Changes.Removed {
-		actual, exists, err := readLocalFile(
-			ctx,
-			root,
-			entry.Path,
-		)
-		if err != nil {
+		if _, _, err := readLocalFile(ctx, root, entry.Path); err != nil {
 			return nil, err
-		}
-
-		if !exists {
-			continue
-		}
-
-		if !sameContent(actual, entry) {
-			conflicts = append(conflicts, UpdateConflict{
-				Path:   entry.Path,
-				Reason: "removed file was modified locally",
-			})
 		}
 	}
 

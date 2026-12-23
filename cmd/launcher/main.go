@@ -2,19 +2,15 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"embed"
-	"encoding/base64"
 	"log"
-	"net/url"
 	"path/filepath"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/desktopwindow"
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
+	"github.com/MeguruMacabre/eclyps-pack/internal/selfupdate"
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/updater"
-	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
 )
 
 //go:embed all:frontend/dist
@@ -59,6 +55,7 @@ func main() {
 	}
 
 	app := application.New(application.Options{
+		Server:      application.ServerOptions{Host: "127.0.0.1", Port: 9245},
 		Name:        "ECLYPS PACK",
 		Description: "Minecraft modpack launcher",
 		Services: []application.Service{
@@ -72,19 +69,11 @@ func main() {
 		},
 	})
 
-	if deployment.UpdateEndpoint != "" && deployment.UpdatePublicKey != "" {
-		key, err := base64.StdEncoding.DecodeString(deployment.UpdatePublicKey)
-		uri, uriErr := url.Parse(deployment.UpdateEndpoint)
-		if err != nil || len(key) != ed25519.PublicKeySize || uriErr != nil || uri.Scheme != "https" || uri.Hostname() == "" {
-			log.Println("Invalid signed update configuration; launcher update disabled")
-		} else if provider, err := endpoint.New(endpoint.Config{URL: deployment.UpdateEndpoint}); err != nil {
-			log.Println(err)
-		} else if err := app.Updater.Init(updater.Config{CurrentVersion: appVersion, Providers: []updater.Provider{provider}, PublicKey: key, Window: updater.WindowNone}); err != nil {
-			log.Println(err)
-		} else {
-			desktop.updater = app.Updater
-		}
+	desktop.updater, err = selfupdate.New(deployment.UpdateEndpoint, deployment.UpdatePublicKey, "launcher", appVersion, filepath.Join(dataDir, "updates"))
+	if err != nil {
+		log.Println(err)
 	}
+	desktop.quit = app.Quit
 
 	window := app.Window.NewWithOptions(
 		application.WebviewWindowOptions{
