@@ -44,6 +44,8 @@ func main() {
 		)
 	}
 
+	start := time.Now()
+
 	result, err := host.Publish(
 		ctx,
 		instance,
@@ -60,4 +62,5 @@ func main() {
 	fmt.Println("Files:", len(result.Manifest.Files))
 	fmt.Println("Uploaded:", result.Uploaded)
 	fmt.Println("Reused:", result.Reused)
+	fmt.Println("Duration:", time.Since(start))
 }

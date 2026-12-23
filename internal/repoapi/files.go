@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/download"
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 )
 
@@ -102,6 +103,34 @@ func (c *Client) UploadFile(
 		return fmt.Errorf("upload %s: %w", entry.Path, err)
 	}
 	defer resp.Body.Close()
+
+	return nil
+}
+
+func (c *Client) DownloadFile(
+	ctx context.Context,
+	entry pack.FileEntry,
+	destination string,
+	report func(download.Progress),
+) error {
+	if !validChecksum(entry.SHA256) {
+		return fmt.Errorf("invalid SHA-256 checksum")
+	}
+
+	if entry.Size < 0 {
+		return fmt.Errorf("invalid file size")
+	}
+
+	request := download.Request{
+		URL:    c.baseURL + "/api/v1/files/" + entry.SHA256,
+		Path:   destination,
+		SHA256: entry.SHA256,
+		Size:   entry.Size,
+	}
+
+	if err := download.Download(ctx, request, report); err != nil {
+		return fmt.Errorf("download %s: %w", entry.Path, err)
+	}
 
 	return nil
 }

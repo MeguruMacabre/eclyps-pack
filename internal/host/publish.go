@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
+	"golang.org/x/sync/errgroup"
 )
 
 type PublishProgress struct {
@@ -25,6 +27,11 @@ type PublishResult struct {
 	Reused   int
 }
 
+type publicationJob struct {
+	entry pack.FileEntry
+	count int
+}
+
 func Publish(
 	ctx context.Context,
 	instance pack.Instance,
@@ -32,22 +39,36 @@ func Publish(
 	report func(PublishProgress),
 ) (PublishResult, error) {
 	var progress PublishProgress
+	var mu sync.Mutex
 
-	emit := func() {
+	updateProgress := func(
+		stage string,
+		file string,
+		processed int,
+		uploaded int,
+		reused int,
+	) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		progress.Stage = stage
+		progress.File = file
+		progress.Processed += processed
+		progress.Uploaded += uploaded
+		progress.Reused += reused
+
 		if report != nil {
 			report(progress)
 		}
 	}
 
-	progress.Stage = "authorizing"
-	emit()
+	updateProgress("authorizing", "", 0, 0, 0)
 
 	if err := client.CheckAdmin(ctx); err != nil {
 		return PublishResult{}, fmt.Errorf("authorize: %w", err)
 	}
 
-	progress.Stage = "scanning"
-	emit()
+	updateProgress("scanning", "", 0, 0, 0)
 
 	manifest, err := pack.Scan(ctx, instance)
 	if err != nil {
@@ -66,52 +87,95 @@ func Publish(
 	}
 	defer root.Close()
 
-	for _, entry := range manifest.Files {
-		if err := ctx.Err(); err != nil {
-			return PublishResult{}, err
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+
+	jobs := buildPublicationJobs(manifest.Files)
+
+	for _, job := range jobs {
+		if groupCtx.Err() != nil {
+			break
 		}
 
-		progress.Stage = "checking"
-		progress.File = entry.Path
-		emit()
+		group.Go(func() error {
+			if err := groupCtx.Err(); err != nil {
+				return err
+			}
 
-		exists, err := client.HasFile(ctx, entry.SHA256)
-		if err != nil {
-			return PublishResult{}, err
-		}
+			entry := job.entry
 
-		if exists {
-			progress.Reused++
-		} else {
-			progress.Stage = "uploading"
-			emit()
+			updateProgress(
+				"checking",
+				entry.Path,
+				0, 0, 0,
+			)
+
+			exists, err := client.HasFile(
+				groupCtx,
+				entry.SHA256,
+			)
+			if err != nil {
+				return fmt.Errorf(
+					"check %s: %w",
+					entry.Path,
+					err,
+				)
+			}
+
+			if exists {
+				updateProgress(
+					"reused",
+					entry.Path,
+					job.count,
+					0,
+					job.count,
+				)
+
+				return nil
+			}
+
+			updateProgress(
+				"uploading",
+				entry.Path,
+				0, 0, 0,
+			)
 
 			if err := uploadPackFile(
-				ctx,
+				groupCtx,
 				root,
 				client,
 				entry,
 			); err != nil {
-				return PublishResult{}, err
+				return err
 			}
 
-			progress.Uploaded++
-		}
+			updateProgress(
+				"uploaded",
+				entry.Path,
+				job.count,
+				1,
+				job.count-1,
+			)
 
-		progress.Processed++
-		emit()
+			return nil
+		})
 	}
 
-	progress.Stage = "publishing"
-	progress.File = ""
-	emit()
+	if err := group.Wait(); err != nil {
+		return PublishResult{}, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return PublishResult{}, err
+	}
+
+	updateProgress("publishing", "", 0, 0, 0)
 
 	if err := client.Publish(ctx, manifest); err != nil {
 		return PublishResult{}, err
 	}
 
-	progress.Stage = "completed"
-	emit()
+	updateProgress("completed", "", 0, 0, 0)
 
 	return PublishResult{
 		Manifest: manifest,
@@ -154,4 +218,29 @@ func uploadPackFile(
 	}
 
 	return client.UploadFile(ctx, entry, file)
+}
+
+func buildPublicationJobs(
+	files []pack.FileEntry,
+) []publicationJob {
+	jobs := make([]publicationJob, 0, len(files))
+	indices := make(map[string]int, len(files))
+
+	for _, entry := range files {
+		index, exists := indices[entry.SHA256]
+
+		if exists {
+			jobs[index].count++
+			continue
+		}
+
+		indices[entry.SHA256] = len(jobs)
+
+		jobs = append(jobs, publicationJob{
+			entry: entry,
+			count: 1,
+		})
+	}
+
+	return jobs
 }
