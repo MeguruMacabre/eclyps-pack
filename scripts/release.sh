@@ -89,5 +89,5 @@ for app in launcher host; do
     go run ./cmd/release-sign publish "$ECLYPS_UPDATE_KEY" "$app" "$target" "$version" "$installer" "$(pwd)/updates"
   fi
 done
-GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$out/eclyps-repository$([[ "$os" == windows ]] && echo .exe || true)" ./cmd/repository
+GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -tags nomsgpack -trimpath -ldflags="-s -w" -o "$out/eclyps-repository$([[ "$os" == windows ]] && echo .exe || true)" ./cmd/repository
 echo "Installers: $out"
