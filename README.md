@@ -1,6 +1,8 @@
-# ECLYPS PACK 0.4.0
+# ECLYPS PACK 0.4.1
 
 **[Руководство по установщикам, Docker и обновлениям](RELEASE-GUIDE.md)**
+
+**[Обновление 0.4.0 → 0.4.1 и проверка Windows](RELEASE-0.4.1.md)**
 
 Приватный экспериментальный лаунчер сборок. Launcher и Host — отдельные Wails/React-приложения, Repository — HTTP API на Go/Gin.
 
@@ -28,7 +30,7 @@ wails3 dev
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
 ```
 
-На macOS нужны Xcode Command Line Tools, на Windows — WebView2. В production сборку/упаковку запускай из каталога соответствующего приложения: `wails3 build` или `wails3 package`. Релизный скрипт создаёт NSIS-установщики Windows; инструкция в RELEASE-GUIDE.md. Проверить работу установщиков в самой Windows ещё необходимо.
+На macOS нужны Xcode Command Line Tools, на Windows — WebView2. В production сборку/упаковку запускай из каталога соответствующего приложения: `wails3 build` или `wails3 package`. Релизный скрипт создаёт фирменные графические установщики Windows со скрытым NSIS-движком; инструкция в RELEASE-GUIDE.md. Проверить работу установщиков в самой Windows ещё необходимо.
 
 ## Как пользоваться Host
 

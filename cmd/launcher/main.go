@@ -16,6 +16,9 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/appicon.png
+var appIcon []byte
+
 func main() {
 	dataDir, err := dataDirectory()
 	if err != nil {
@@ -57,6 +60,7 @@ func main() {
 	app := application.New(application.Options{
 		Server:      application.ServerOptions{Host: "127.0.0.1", Port: 9245},
 		Name:        "ECLYPS PACK",
+		Icon:        appIcon,
 		Description: "Minecraft modpack launcher",
 		Services: []application.Service{
 			application.NewService(desktop),
@@ -69,7 +73,7 @@ func main() {
 		},
 	})
 
-	desktop.updater, err = selfupdate.New(deployment.UpdateEndpoint, deployment.UpdatePublicKey, "launcher", appVersion, filepath.Join(dataDir, "updates"))
+	desktop.updater, err = selfupdate.New(deployment.UpdateEndpoint, deployment.UpdatePublicKey, "launcher", appVersion, filepath.Join(dataDir, "updates"), deployment.UpdateLocalEndpoint)
 	if err != nil {
 		log.Println(err)
 	}

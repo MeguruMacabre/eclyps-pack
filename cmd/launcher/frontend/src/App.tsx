@@ -194,6 +194,10 @@ export default function App() {
   const [working, setWorking] = useState("");
   const [loading, setLoading] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [java, setJava] = useState<JavaStatus>();
+  const [javaError, setJavaError] = useState(false);
+  const [javaBusy, setJavaBusy] = useState(false);
+  const javaStartup = useRef(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [options, setOptions] = useState(false);
   const [notice, setNotice] = useState("");
@@ -214,7 +218,7 @@ export default function App() {
   const meta = pack?.Remote.metadata;
   const running = state?.Core.Game.Running || false;
   const busy = Boolean(
-    working ||
+    working || javaBusy ||
     state?.Busy ||
     (state?.Core.Operation && state.Core.Operation !== "catalog"),
   );
@@ -249,7 +253,16 @@ export default function App() {
   useEffect(() => {
     void syncPrefs();
     void api.defaultCover().then(v=>setDefaultCover(v||design+"imgContent.png")).catch(()=>{});
-    void refresh();
+    if (!javaStartup.current) {
+      javaStartup.current = true;
+      setJavaBusy(true);
+      void (async () => {
+        await refresh();
+        try { setJava(await api.java(true)); }
+        catch { setJavaError(true); }
+        finally { setJavaBusy(false); }
+      })();
+    }
     let alive = true;
     let inFlight = false;
     const poll = async () => {
@@ -336,6 +349,12 @@ export default function App() {
     setOptions(false);
     try {
       const result = await api.action(action, id);
+      if (["install", "reinstall", "repair_game", "play"].includes(action)) {
+        try {
+          const status = await api.java();
+          setJava(old => ({ ...status, Latest: old?.Latest || "", Checked: old?.Checked || false, CheckProblem: old?.CheckProblem || "", UpdateAvailable: Boolean(old?.UpdateAvailable && old.Version === status.Version) }));
+        } catch { /* The game/pack operation already succeeded. */ }
+      }
       if (result.Verification) {
         setVerification({ id, data: result.Verification });
       } else if (result.Message) {
@@ -513,7 +532,7 @@ export default function App() {
             <div className="side-status">Подключение…</div>
           ) : catalog.Items.length === 0 ? (
             <div className="side-status">
-              {catalog.Online ? "Пусто" : "Репозиторий недоступен"}
+              {catalog.Online ? "Здесь пока пусто" : "Репозиторий недоступен"}
               {!catalog.Online && <button className="secondary" onClick={() => void refresh()}>Повторить</button>}
             </div>
           ) : (
@@ -770,6 +789,12 @@ export default function App() {
           defaultCover={defaultCover}
           setDefaultCover={setDefaultCover}
           prefs={prefs}
+          java={java}
+          setJava={setJava}
+          javaBusy={javaBusy}
+          setJavaBusy={setJavaBusy}
+          javaError={javaError}
+          setJavaError={setJavaError}
           busy={blocked}
           save={async (s) => {
             await save(s);
@@ -901,6 +926,12 @@ type PanelProps = {
  defaultCover: string;
  setDefaultCover: (v:string)=>void;
   prefs: Preferences;
+  java: JavaStatus | undefined;
+  setJava: (value: JavaStatus) => void;
+  javaBusy: boolean;
+  setJavaBusy: (value: boolean) => void;
+  javaError: boolean;
+  setJavaError: (value: boolean) => void;
   busy: boolean;
   save: (s: Settings) => Promise<void>;
   close: () => void;
@@ -910,7 +941,7 @@ type PanelProps = {
 };
 function SettingsPanel({
   defaultCover,setDefaultCover,
-  prefs,
+  prefs, java, setJava, javaBusy, setJavaBusy, javaError, setJavaError,
   busy,
   save,
   close,
@@ -918,30 +949,17 @@ function SettingsPanel({
   run,
   confirm,
 }: PanelProps) {
-  const [draft, setDraft] = useState(prefs.Settings);
+  const [draft, setDraft] = useState({
+    ...prefs.Settings,
+    repository_url: prefs.Settings.repository_url || prefs.DefaultRepositoryURL,
+    local_repository_url: prefs.Settings.local_repository_url || prefs.DefaultLocalRepositoryURL,
+  });
   const [args, setArgs] = useState((prefs.Settings.jvm_args || []).join("\n"));
-  const [java, setJava] = useState<JavaStatus>();
-  const [javaBusy, setJavaBusy] = useState(false);
-  const [javaError, setJavaError] = useState(false);
   const [update, setUpdate] = useState<{ status: string; version: string }>({
     status: "idle",
     version: "",
   });
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    let active = true;
-    api
-      .java()
-      .then((s) => {
-        if (active) setJava(s);
-      })
-      .catch(() => {
-        if (active) setJavaError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
   const patch = (p: Partial<Settings>) => setDraft((v) => ({ ...v, ...p }));
   async function javaCheck() {
     setJavaBusy(true);
@@ -991,7 +1009,9 @@ function SettingsPanel({
         ? java.Checked && java.Latest
           ? "Доступна установка"
           : "Не установлена"
-        : java.Checked
+        : java.CheckProblem
+          ? "Установлена · проверка обновлений недоступна"
+          : java.Checked
           ? java.UpdateAvailable
             ? "Доступно обновление"
             : "Актуальна"
@@ -1064,6 +1084,7 @@ function SettingsPanel({
               {javaText}
             </span>
           </div>
+          {java?.CheckProblem && !java.Installed && <small>Java будет установлена из репозитория при установке сборки.</small>}
           {java?.Latest && java.UpdateAvailable && (
             <small>Новая версия: {java.Latest}</small>
           )}
@@ -1086,7 +1107,7 @@ function SettingsPanel({
             </button>
             <button
               className="secondary"
-              disabled={busy || javaBusy || (!java && !javaError)}
+              disabled={busy || javaBusy}
               onClick={() => void javaCheck()}
             >
               Проверить обновление
@@ -1097,7 +1118,7 @@ function SettingsPanel({
                 busy ||
                 javaBusy ||
                 !java ||
-                (!java.Installed && java.Present) ||
+                (!java.Installed && !java.Latest) ||
                 (java.Installed && !java.UpdateAvailable)
               }
               onClick={() => javaAction("install")}
@@ -1161,7 +1182,7 @@ function SettingsPanel({
             <button
               className="text-button"
               onClick={() =>
-                patch({ repository_url: "", local_repository_url: "" })
+                patch({ repository_url: prefs.DefaultRepositoryURL, local_repository_url: prefs.DefaultLocalRepositoryURL })
               }
             >
               Сбросить адреса
@@ -1213,8 +1234,8 @@ function SettingsPanel({
                   .split("\n")
                   .map((x) => x.trim())
                   .filter(Boolean),
-                repository_url: draft.repository_url.trim(),
-                local_repository_url: draft.local_repository_url.trim(),
+                repository_url: draft.repository_url.trim() === prefs.DefaultRepositoryURL ? "" : draft.repository_url.trim(),
+                local_repository_url: draft.local_repository_url.trim() === prefs.DefaultLocalRepositoryURL ? "" : draft.local_repository_url.trim(),
               });
             } catch (e) {
               report(errorText(e));

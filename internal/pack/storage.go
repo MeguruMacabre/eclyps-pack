@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/MeguruMacabre/eclyps-pack/internal/fsops"
 	"os"
 	"path/filepath"
 )
@@ -14,6 +15,9 @@ func Open(dir string) (Instance, error) {
 		return Instance{}, err
 	}
 
+	if err := fsops.CheckPending(dir); err != nil {
+		return Instance{}, err
+	}
 	instance := Instance{
 		Dir: dir,
 	}

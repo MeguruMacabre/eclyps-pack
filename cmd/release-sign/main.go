@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	deploymentconfig "github.com/MeguruMacabre/eclyps-pack/config"
 	"github.com/MeguruMacabre/eclyps-pack/internal/selfupdate"
 	"golang.org/x/mod/semver"
 	"log"
@@ -15,6 +16,27 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "check-key" {
+		data, err := os.ReadFile(os.Args[2])
+		must(err)
+		key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data)))
+		must(err)
+		if len(key) != ed25519.PrivateKeySize {
+			log.Fatal("invalid private key")
+		}
+		cfg, err := deploymentconfig.Load()
+		must(err)
+		pub := base64.StdEncoding.EncodeToString(ed25519.PrivateKey(key).Public().(ed25519.PublicKey))
+		if pub != cfg.UpdatePublicKey {
+			log.Fatal("signing key does not match embedded update_public_key; preserve the key used in the installed version")
+		}
+		if cfg.UpdateEndpoint == "" {
+			log.Fatal("update_endpoint is empty")
+		}
+		fmt.Println("Update public key matches release signing key")
+		return
+	}
+
 	if len(os.Args) == 3 && os.Args[1] == "keygen" {
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
 		must(err)
@@ -27,7 +49,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 8 || os.Args[1] != "publish" {
-		log.Fatal("usage: release-sign keygen KEY | release-sign publish KEY APP PLATFORM VERSION INSTALLER UPDATES_DIR")
+		log.Fatal("usage: release-sign keygen KEY | release-sign check-key KEY | release-sign publish KEY APP PLATFORM VERSION INSTALLER UPDATES_DIR")
 	}
 	keyData, err := os.ReadFile(os.Args[2])
 	must(err)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/fsops"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
@@ -33,6 +34,9 @@ func Reinstall(
 		request.PackID,
 	)
 
+	if err := fsops.CheckPending(finalDir); err != nil {
+		return ReinstallResult{}, err
+	}
 	info, err := os.Lstat(finalDir)
 	if err != nil {
 		return ReinstallResult{}, err
@@ -55,7 +59,12 @@ func Reinstall(
 	if err != nil {
 		return ReinstallResult{}, err
 	}
-	defer os.RemoveAll(stagingDir)
+	cleanupStage := true
+	defer func() {
+		if cleanupStage {
+			os.RemoveAll(stagingDir)
+		}
+	}()
 
 	stagedRequest := request
 	stagedRequest.InstancesDir = stagingDir
@@ -135,20 +144,12 @@ func Reinstall(
 	if info, err := os.Stat(filepath.Join(finalDir, "installed-at")); err == nil {
 		_ = os.Chtimes(filepath.Join(instance.Dir, "installed-at"), info.ModTime(), info.ModTime())
 	}
-	if err := os.Rename(finalDir, backupPath); err != nil {
-		return ReinstallResult{}, err
+	preserve, err := fsops.Replace(ctx, finalDir, instance.Dir, backupPath)
+	if preserve {
+		cleanupStage = false
 	}
-
-	if err := os.Rename(instance.Dir, finalDir); err != nil {
-		rollbackErr := os.Rename(backupPath, finalDir)
-
-		if rollbackErr != nil {
-			return ReinstallResult{
-				BackupDir: backupPath,
-			}, errors.Join(err, rollbackErr)
-		}
-
-		return ReinstallResult{}, err
+	if err != nil {
+		return ReinstallResult{BackupDir: backupPath}, err
 	}
 
 	instance.Dir = finalDir

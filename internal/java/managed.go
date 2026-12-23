@@ -17,6 +17,7 @@ type ManagedStatus struct {
 	UpdateAvailable bool
 	Checked         bool
 	Problem         string
+	CheckProblem    string
 }
 
 func Managed(ctx context.Context, major int, runtimeDir string, check bool) (ManagedStatus, error) {

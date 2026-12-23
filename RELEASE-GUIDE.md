@@ -1,9 +1,9 @@
-# ECLYPS PACK 0.4.0 — развёртывание
+# ECLYPS PACK 0.4.1 — развёртывание
 
 ## 1. Установка тестовой версии на Windows
 
-`eclyps-launcher-0.4.0-windows-amd64-setup.exe` — клиент.
-`eclyps-host-0.4.0-windows-amd64-setup.exe` — хост.
+`eclyps-launcher-0.4.1-windows-amd64-setup.exe` — клиент.
+`eclyps-host-0.4.1-windows-amd64-setup.exe` — хост.
 Для Windows on ARM используй соответствующие arm64-установщики. На обычном ПК Intel/AMD — amd64. Оба приложения устанавливаются независимо в Program Files/ECLYPS, путь можно изменить. Создаются ярлыки и запись для удаления через параметры Windows. Установщик использует WebView2; если его нет, запускает bootstrapper Microsoft, которому нужен интернет. Установщики не подписаны Authenticode: Windows может показывать предупреждение SmartScreen. Проверяй происхождение и SHA256; не отключай защиту системы.
 
 Нативные Wails-приложения не слушают Vite-порты. В режиме разработки / server: Launcher 9245, Host 9246 (loopback). Repository — 8080. Оба приложения можно запускать одновременно. Через браузер серверный режим не выставляй в интернет.

@@ -51,3 +51,9 @@ node_modules/
 /config/release-private.key.*
 /installers/generated/
 /release/
+
+*.syso
+/cmd/setup/payload/*.exe
+/cmd/setup/ui/cover.png
+/cmd/setup/ui/icon.png
+/cmd/setup/ui/*.ttf

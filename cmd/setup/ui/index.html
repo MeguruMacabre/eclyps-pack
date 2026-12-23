@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ECLYPS · Setup</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div class="brand"><img src="/icon.png" alt=""> <b>ECLYPS</b><span id="product-tag">PACK</span></div><div class="titlebar">Установка</div><button id="close" class="window-close" aria-label="Закрыть">×</button></header>
+<main>
+ <section class="art"><div class="art-bottom"><img src="/icon.png" alt=""><h1 id="art-title">ECLYPS PACK</h1></div></section>
+ <section class="content">
+  <div id="form">
+   <div class="version" id="version"></div>
+   <h2 id="heading">Установка ECLYPS</h2>
+   <p class="intro" id="intro">Выберите расположение приложения.</p>
+   <label for="path">Папка приложения</label>
+   <div class="path-row"><input id="path" spellcheck="false" autocomplete="off"><button id="browse" class="secondary" title="Выбрать родительскую папку">Обзор</button></div>
+   <p class="hint">При выборе папки каталог приложения создаётся автоматически. Сборки, настройки и миры хранятся отдельно.</p>
+   <div class="error" id="error" role="alert"></div>
+  </div>
+  <div id="progress" hidden><div class="spinner"></div><h2>Установка…</h2><p>Не закрывайте это окно.</p><div class="track"><div></div></div><p class="hint">Копирование файлов и создание ярлыков.</p></div>
+  <div id="success" hidden><div class="check">✓</div><h2>Всё готово</h2><p>Приложение установлено. Можно закрыть установщик и запустить ECLYPS с рабочего стола.</p></div>
+  <footer><button id="cancel" class="secondary">Отмена</button><button id="install" class="primary">Установить <span>→</span></button></footer>
+ </section>
+</main>
+<script type="module" src="/setup.js"></script>
+</body></html>

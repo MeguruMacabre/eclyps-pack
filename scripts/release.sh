@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version="${ECLYPS_VERSION:-0.4.0}"
+version="${ECLYPS_VERSION:-0.4.1}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Use X.Y.Z version"; exit 1; }
 target="${1:-native}"
 hostos="$(go env GOHOSTOS)"
@@ -18,6 +18,9 @@ os="${target%-*}"; arch="${target##*-}"
 [[ "$arch" == amd64 || "$arch" == arm64 ]] || exit 1
 [[ "$os" == windows || "$os" == darwin || "$os" == linux ]] || exit 1
 if [[ "$os" != windows && "$target" != "$hostos-$hostarch" ]]; then echo "Native $target runner required"; exit 1; fi
+if [[ -n "${ECLYPS_UPDATE_KEY:-}" ]]; then
+  go run ./cmd/release-sign check-key "$ECLYPS_UPDATE_KEY"
+fi
 out="$(pwd)/release/$target"
 mkdir -p "$out"
 if [[ "$os" == windows ]]; then
@@ -30,14 +33,26 @@ fi
 for app in launcher host; do
   product="ECLYPS PACK"; [[ "$app" == host ]] && product="ECLYPS HOST"
   id="eclyps-$app"
-  (cd "cmd/$app/frontend"; if [[ "${ECLYPS_SKIP_NPM_CI:-0}" != 1 ]]; then npm ci; fi; npm run build)
+  (cd "cmd/$app/frontend"; if [[ "${ECLYPS_SKIP_NPM_CI:-0}" != 1 ]]; then npm ci; fi; npm run build; touch dist/.gitkeep)
   bin="$out/$id"
   flags="-s -w -X main.appVersion=$version"
   if [[ "$os" == windows ]]; then
     bin="$bin.exe"
+    resource="cmd/$app/wails_windows_${arch}.syso"
+    setup_resource="cmd/setup/setup_windows_${arch}.syso"
+    trap 'rm -f "$resource" "$setup_resource" cmd/setup/payload/installer.exe cmd/setup/payload/webview.exe cmd/setup/ui/{cover.png,icon.png,Play-400.ttf,Play-700.ttf}' EXIT
+    go run ./scripts/windows-resource "$arch" "cmd/$app/build/windows/icon.ico" "cmd/$app/build/windows/wails.exe.manifest" "cmd/$app/build/windows/info.json" "$resource" "$version" user
     CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -tags production -ldflags="$flags -H windowsgui" -o "$bin" "./cmd/$app"
-    "${MAKENSIS:-makensis}" "-DPRODUCT=$product" "-DAPPID=$id" "-DVERSION=$version" "-DOUTPUT=$out/$id-$version-$target-setup.exe" "-DBINARY=$bin" "-DICON=$(pwd)/cmd/$app/build/windows/icon.ico" "-DLICENSE=$(pwd)/third_party/minecraft-lib-golang/LICENSE" "-DWEBVIEW=$webview" "-DHEADER=$(pwd)/installers/generated/header.bmp" "-DSIDEBAR=$(pwd)/installers/generated/sidebar.bmp" installers/windows.nsi
+    "${MAKENSIS:-makensis}" "-DPRODUCT=$product" "-DAPPID=$id" "-DVERSION=$version" "-DOUTPUT=$(pwd)/cmd/setup/payload/installer.exe" "-DBINARY=$bin" "-DICON=$(pwd)/cmd/$app/build/windows/icon.ico" "-DLICENSE=$(pwd)/third_party/minecraft-lib-golang/LICENSE" "-DWEBVIEW=$webview" "-DHEADER=$(pwd)/installers/generated/header.bmp" "-DSIDEBAR=$(pwd)/installers/generated/sidebar.bmp" installers/windows.nsi
     installer="$out/$id-$version-$target-setup.exe"
+    cp "$webview" cmd/setup/payload/webview.exe
+    cp cmd/launcher/frontend/public/design/imgContent.png cmd/setup/ui/cover.png
+    cp "cmd/$app/build/appicon.png" cmd/setup/ui/icon.png
+    cp cmd/launcher/frontend/public/fonts/Play-{400,700}.ttf cmd/setup/ui/
+    go run ./scripts/windows-resource "$arch" "cmd/$app/build/windows/icon.ico" "cmd/$app/build/windows/wails.exe.manifest" "cmd/$app/build/windows/info.json" "$setup_resource" "$version" admin
+    CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -trimpath -tags production -ldflags="-s -w -H windowsgui -X 'main.product=$product' -X main.appID=$id -X main.appVersion=$version" -o "$installer" ./cmd/setup
+    rm -f "$resource" "$setup_resource" cmd/setup/payload/installer.exe cmd/setup/payload/webview.exe cmd/setup/ui/{cover.png,icon.png,Play-400.ttf,Play-700.ttf}
+    trap - EXIT
   elif [[ "$os" == darwin ]]; then
     bundle="$out/$product.app"
     mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

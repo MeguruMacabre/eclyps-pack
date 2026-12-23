@@ -1,6 +1,7 @@
 {
-  "repository_url": "http://127.0.0.1:8080",
-  "local_repository_url": "",
-  "update_endpoint": "",
-  "update_public_key": ""
+  "repository_url": "https://188.242.28.198",
+  "local_repository_url": "http://192.168.0.247:8080",
+  "update_endpoint": "https://188.242.28.198/updates",
+  "update_local_endpoint": "http://192.168.0.247:8080/updates",
+  "update_public_key": "/rRGoxq2zRg85sfWMMMSz1xihr3iNbQ6f9pWnsFt0P4="
 }

@@ -14,7 +14,10 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-var appVersion = "0.4.0"
+//go:embed build/appicon.png
+var appIcon []byte
+
+var appVersion = "0.4.1"
 
 func main() {
 	dir := os.Getenv("ECLYPS_HOST_DATA_DIR")
@@ -29,12 +32,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	app := application.New(application.Options{Server: application.ServerOptions{Host: "127.0.0.1", Port: 9246}, Name: "ECLYPS HOST", Description: "ECLYPS pack manager", Services: []application.Service{application.NewService(service)}, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(assets)}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
+	app := application.New(application.Options{Server: application.ServerOptions{Host: "127.0.0.1", Port: 9246}, Name: "ECLYPS HOST", Icon: appIcon, Description: "ECLYPS pack manager", Services: []application.Service{application.NewService(service)}, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(assets)}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
 	deployment, err := deploymentconfig.Load()
 	if err != nil {
 		log.Fatal(err)
 	}
-	service.updater, err = selfupdate.New(deployment.UpdateEndpoint, deployment.UpdatePublicKey, "host", appVersion, filepath.Join(dir, "updates"))
+	service.updater, err = selfupdate.New(deployment.UpdateEndpoint, deployment.UpdatePublicKey, "host", appVersion, filepath.Join(dir, "updates"), deployment.UpdateLocalEndpoint)
 	if err != nil {
 		log.Println(err)
 	}

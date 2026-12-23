@@ -49,14 +49,15 @@ func ManifestForFile(app, platform, version, path string, key ed25519.PrivateKey
 }
 
 type Manager struct {
-	Base    string
-	Key     ed25519.PublicKey
-	App     string
-	Version string
-	Dir     string
+	Base      string
+	LocalBase string
+	Key       ed25519.PublicKey
+	App       string
+	Version   string
+	Dir       string
 }
 
-func New(base, pub, app, version, dir string) (*Manager, error) {
+func New(base, pub, app, version, dir string, local ...string) (*Manager, error) {
 	if base == "" || pub == "" {
 		return nil, nil
 	}
@@ -65,17 +66,51 @@ func New(base, pub, app, version, dir string) (*Manager, error) {
 	if err != nil || len(key) != ed25519.PublicKeySize || e != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("invalid update configuration")
 	}
-	return &Manager{Base: strings.TrimRight(base, "/"), Key: key, App: app, Version: version, Dir: dir}, nil
+	m := &Manager{Base: strings.TrimRight(base, "/"), Key: key, App: app, Version: version, Dir: dir}
+	if len(local) > 0 && local[0] != "" {
+		u, err := url.Parse(local[0])
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("invalid local update configuration")
+		}
+		m.LocalBase = strings.TrimRight(local[0], "/")
+	}
+	return m, nil
 }
-func (m *Manager) base() string {
-	return m.Base + "/" + m.App + "/" + runtime.GOOS + "-" + runtime.GOARCH
+func (m *Manager) base(base string) string {
+	return base + "/" + m.App + "/" + runtime.GOOS + "-" + runtime.GOARCH
 }
 func (m *Manager) Check(ctx context.Context) (*Manifest, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.base()+"/latest.json", nil)
+	v, _, err := m.checkSource(ctx)
+	return v, err
+}
+func (m *Manager) checkSource(ctx context.Context) (*Manifest, string, error) {
+	if m.LocalBase != "" && m.LocalBase != m.Base {
+		// Probe only transport availability, never fall back after invalid signatures.
+		localCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		req, err := http.NewRequestWithContext(localCtx, http.MethodGet, m.base(m.LocalBase)+"/latest.json", nil)
+		if err == nil {
+			cl := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, e := cl.Do(req)
+			if e == nil {
+				resp.Body.Close()
+				cancel()
+				if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound {
+					v, e := m.checkAt(ctx, m.LocalBase)
+					return v, m.LocalBase, e
+				}
+			}
+		}
+		cancel()
+	}
+	v, err := m.checkAt(ctx, m.Base)
+	return v, m.Base, err
+}
+func (m *Manager) checkAt(ctx context.Context, base string) (*Manifest, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.base(base)+"/latest.json", nil)
 	if err != nil {
 		return nil, err
 	}
-	cl := http.Client{Timeout: 20 * time.Second}
+	cl := http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err
@@ -116,7 +151,7 @@ func (m *Manager) Check(ctx context.Context) (*Manifest, error) {
 	return &v, nil
 }
 func (m *Manager) Download(ctx context.Context, report func(download.Progress)) (string, error) {
-	v, err := m.Check(ctx)
+	v, base, err := m.checkSource(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -127,7 +162,7 @@ func (m *Manager) Download(ctx context.Context, report func(download.Progress)) 
 		return "", err
 	}
 	path := filepath.Join(m.Dir, v.Filename)
-	if err := download.Download(ctx, download.Request{URL: m.base() + "/" + url.PathEscape(v.Filename), Path: path, SHA256: v.SHA256, Size: v.Size}, report); err != nil {
+	if err := download.Download(ctx, download.Request{URL: m.base(base) + "/" + url.PathEscape(v.Filename), Path: path, SHA256: v.SHA256, Size: v.Size}, report); err != nil {
 		return "", err
 	}
 	return path, nil

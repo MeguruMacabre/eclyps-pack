@@ -40,10 +40,6 @@ Page custom DirectoryPage DirectoryLeave
 Function .onInit
  SetRegView 64
  SetShellVarContext all
- ReadRegStr $0 HKLM "Software\ECLYPS\${APPID}" "InstallDir"
- ${If} $0 != ""
-  StrCpy $INSTDIR $0
- ${EndIf}
 FunctionEnd
 Function DirectoryPage
  !insertmacro MUI_HEADER_TEXT "${PRODUCT}" "Choose where to install the application"
@@ -96,20 +92,24 @@ Section "Application"
  SetShellVarContext all
  SetRegView 64
  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+ ReadRegStr $2 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
  ${If} $0 == ""
+ ${AndIf} $2 == ""
   InitPluginsDir
   File /oname=$PLUGINSDIR\WebView2Setup.exe "${WEBVIEW}"
   ExecWait '"$PLUGINSDIR\WebView2Setup.exe" /silent /install' $1
   ${If} $1 != 0
    MessageBox MB_ICONSTOP "WebView2 installation failed. Install the Microsoft WebView2 Runtime and retry."
+   SetErrorLevel 1
    Abort
   ${EndIf}
  ${EndIf}
  SetOutPath "$INSTDIR"
  ClearErrors
  File /oname=${APPID}.exe "${BINARY}"
- IfErrors 0 +3
- MessageBox MB_ICONSTOP "Close ${PRODUCT} before installing the update and try again."
+ IfErrors 0 +4
+ SetErrorLevel 1
+ MessageBox MB_ICONSTOP "Close ${PRODUCT} before installing the update and try again." /SD IDOK
  Abort
  File /oname=THIRD-PARTY-LICENSE.txt "${LICENSE}"
  WriteUninstaller "$INSTDIR\uninstall.exe"

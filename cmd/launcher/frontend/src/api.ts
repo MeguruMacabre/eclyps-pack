@@ -86,6 +86,7 @@ export type JavaStatus = {
   UpdateAvailable: boolean;
   Checked: boolean;
   Problem: string;
+  CheckProblem: string;
 };
 export type VerifyResult = {
   Total: number;

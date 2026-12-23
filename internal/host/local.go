@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/MeguruMacabre/eclyps-pack/internal/fsops"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -144,7 +145,12 @@ func Pull(ctx context.Context, i pack.Instance, c *repoapi.Client, report func(s
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(stage)
+	cleanupStage := true
+	defer func() {
+		if cleanupStage {
+			os.RemoveAll(stage)
+		}
+	}()
 	dest, err := pack.Create(stage, m.Metadata)
 	if err != nil {
 		return "", err
@@ -209,11 +215,12 @@ func Pull(ctx context.Context, i pack.Instance, c *repoapi.Client, report func(s
 		return "", err
 	}
 	backup := filepath.Join(backups, i.Metadata.ID+"-"+strconv.FormatInt(time.Now().UnixNano(), 10))
-	if err := os.Rename(i.Dir, backup); err != nil {
-		return "", err
+	preserve, err := fsops.Replace(ctx, i.Dir, dest.Dir, backup)
+	if preserve {
+		cleanupStage = false
 	}
-	if err := os.Rename(dest.Dir, i.Dir); err != nil {
-		return "", errors.Join(err, os.Rename(backup, i.Dir))
+	if err != nil {
+		return "", err
 	}
 	return backup, nil
 }

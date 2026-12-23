@@ -10,10 +10,11 @@ import (
 var assets embed.FS
 
 type Config struct {
-	RepositoryURL      string `json:"repository_url"`
-	LocalRepositoryURL string `json:"local_repository_url"`
-	UpdateEndpoint     string `json:"update_endpoint"`
-	UpdatePublicKey    string `json:"update_public_key"`
+	RepositoryURL       string `json:"repository_url"`
+	LocalRepositoryURL  string `json:"local_repository_url"`
+	UpdateLocalEndpoint string `json:"update_local_endpoint"`
+	UpdateEndpoint      string `json:"update_endpoint"`
+	UpdatePublicKey     string `json:"update_public_key"`
 }
 
 func Load() (Config, error) {

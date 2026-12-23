@@ -661,3 +661,11 @@ html,body,#root,#root *{-webkit-user-select:none!important;user-select:none!impo
 .cover-preview{width:150px;height:68px;object-fit:cover;border-radius:7px;display:block}
 .bottom .square{flex-shrink:0}
 .bottom{gap:7px}
+
+
+* { scrollbar-width: thin; scrollbar-color: #494a5a transparent; }
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #494a5a; border-radius: 6px; }
+*::-webkit-scrollbar-thumb:hover { background: #686a7c; }
+*::-webkit-scrollbar-button { display: none; }

@@ -9,7 +9,7 @@ import (
 	"runtime"
 )
 
-var appVersion = "0.4.0"
+var appVersion = "0.4.1"
 
 type deployment = deploymentconfig.Config
 
@@ -48,7 +48,11 @@ func loadDeployment(dataDir string) (deployment, error) {
 	} else if err := json.Unmarshal(data, &addresses); err != nil {
 		return config, err
 	}
-	config.RepositoryURL, config.LocalRepositoryURL = addresses.RepositoryURL, addresses.LocalRepositoryURL
+	// A release built with explicit deployment addresses supersedes old embedded
+	// defaults. User overrides are still stored separately in settings.json.
+	if config.RepositoryURL == "http://127.0.0.1:8080" && addresses.RepositoryURL != "" {
+		config.RepositoryURL, config.LocalRepositoryURL = addresses.RepositoryURL, addresses.LocalRepositoryURL
+	}
 	return config, nil
 }
 

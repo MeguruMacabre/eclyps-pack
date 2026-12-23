@@ -32,9 +32,13 @@ func ensureRepoJava(ctx context.Context, client *repoapi.Client, major int, dir 
 	}
 	path := filepath.Join(dir, ".archives", artifact.File.SHA256, artifact.File.Path)
 	if err := client.DownloadFile(ctx, artifact.File, path, report); err != nil {
-		return java.Installation{}, err
+		return java.Installation{}, fmt.Errorf("download Java %d: %w", major, err)
 	}
-	return java.InstallArchive(ctx, major, dir, path, replace)
+	installed, err := java.InstallArchive(ctx, major, dir, path, replace)
+	if err != nil {
+		return java.Installation{}, fmt.Errorf("install Java %d: %w", major, err)
+	}
+	return installed, nil
 }
 
 func (s *Service) repositoryJava(ctx context.Context, major int) (*repoapi.Client, pack.JavaArtifact, error) {

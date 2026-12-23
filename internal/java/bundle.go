@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/archive"
+	"github.com/MeguruMacabre/eclyps-pack/internal/fsops"
 )
 
 func Existing(ctx context.Context, major int, runtimeDir string) (Installation, error) {
@@ -47,16 +48,16 @@ func InstallArchive(ctx context.Context, major int, runtimeDir, source string, r
 	backup := filepath.Join(stage, "previous")
 	had := false
 	if _, err := os.Lstat(dest); err == nil {
-		if err := os.Rename(dest, backup); err != nil {
+		if err := fsops.Rename(dest, backup); err != nil {
 			return Installation{}, err
 		}
 		had = true
 	} else if !os.IsNotExist(err) {
 		return Installation{}, err
 	}
-	if err := os.Rename(extracted, dest); err != nil {
+	if err := fsops.Rename(extracted, dest); err != nil {
 		if had {
-			if rollback := os.Rename(backup, dest); rollback != nil {
+			if rollback := fsops.Rename(backup, dest); rollback != nil {
 				cleanup = false
 				return Installation{}, fmt.Errorf("Java install failed: %v; backup: %s: %w", err, backup, rollback)
 			}

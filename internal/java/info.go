@@ -3,6 +3,7 @@ package java
 import (
 	"context"
 	"fmt"
+	"github.com/MeguruMacabre/eclyps-pack/internal/processutil"
 	"os/exec"
 	"strings"
 )
@@ -21,9 +22,10 @@ func Inspect(ctx context.Context, executable string) (Info, error) {
 		"-version",
 	)
 
+	processutil.HideConsole(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return Info{}, fmt.Errorf("inspect java: %w", err)
+		return Info{}, fmt.Errorf("inspect Java %s: %w: %s", executable, err, strings.TrimSpace(string(out)))
 	}
 
 	return parseInfo(string(out))
