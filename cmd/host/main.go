@@ -2,88 +2,62 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
+	"time"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/host"
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
+	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
 )
 
 func main() {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		20*time.Minute,
+	)
+	defer cancel()
 
-	inst, err := pack.Open(".mc-test/host/ve-rune")
+	instance, err := pack.Open(".mc-test/host/ve-rune")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	manifest, err := pack.Scan(ctx, inst)
+	client, err := repoapi.NewClient(
+		"http://127.0.0.1:8080",
+		os.Getenv("ECLYPS_ADMIN_KEY"),
+	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	if err := manifest.Validate(); err != nil {
-		log.Fatalf("invalid manifest: %v", err)
+	report := func(p host.PublishProgress) {
+		fmt.Printf(
+			"[%s] %d/%d | Uploaded: %d | Reused: %d | %s\n",
+			p.Stage,
+			p.Processed,
+			p.Total,
+			p.Uploaded,
+			p.Reused,
+			p.File,
+		)
 	}
 
-	fmt.Println("Manifest is valid")
-
-	publicationPath := filepath.Join(inst.Dir, "publication.json")
-
-	if err := pack.SaveManifest(publicationPath, manifest); err != nil {
-		log.Fatal(err)
-	}
-
-	manifestPath := filepath.Join(inst.Dir, "manifest.json")
-
-	previous, err := pack.LoadManifest(manifestPath)
-	if errors.Is(err, os.ErrNotExist) {
-		if err := pack.SaveManifest(manifestPath, manifest); err != nil {
-			log.Fatal(err)
-		}
-
-		fmt.Println("Initial manifest saved")
-		return
-	}
-
+	result, err := host.Publish(
+		ctx,
+		instance,
+		client,
+		report,
+	)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("publication failed: %v", err)
 	}
 
-	if err := previous.Validate(); err != nil {
-		log.Fatalf("invalid previous manifest: %v", err)
-	}
-
-	if previous.Metadata.ID != manifest.Metadata.ID {
-		log.Fatal("manifest pack ID mismatch")
-	}
-
-	changes := pack.Compare(previous, manifest)
-	printChanges("Publication", changes)
-
-	update := pack.PlanUpdate(previous, manifest)
-	printChanges("Client update", update)
-}
-
-func printChanges(title string, changes pack.Changes) {
-	fmt.Printf("\n%s:\n", title)
-
-	fmt.Println("Added:", len(changes.Added))
-	fmt.Println("Modified:", len(changes.Modified))
-	fmt.Println("Removed:", len(changes.Removed))
-	fmt.Println("Unchanged:", changes.Unchanged)
-
-	for _, file := range changes.Added {
-		fmt.Println("[+] ", file.Path)
-	}
-
-	for _, file := range changes.Modified {
-		fmt.Println("[~] ", file.Current.Path)
-	}
-
-	for _, file := range changes.Removed {
-		fmt.Println("[-] ", file.Path)
-	}
+	fmt.Println("\nPublication completed")
+	fmt.Println("Pack:", result.Manifest.Metadata.Name)
+	fmt.Println("Version:", result.Manifest.Metadata.Version)
+	fmt.Println("Files:", len(result.Manifest.Files))
+	fmt.Println("Uploaded:", result.Uploaded)
+	fmt.Println("Reused:", result.Reused)
 }
