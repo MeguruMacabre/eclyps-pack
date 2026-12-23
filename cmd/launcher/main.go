@@ -6,58 +6,61 @@ import (
 	"log"
 	"time"
 
-	"github.com/MeguruMacabre/eclyps-pack/internal/java"
-	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
-	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
-	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
+	"github.com/MeguruMacabre/eclyps-pack/internal/download"
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
+	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
 )
 
 func main() {
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
-		20*time.Minute,
+		time.Minute,
 	)
 	defer cancel()
 
-	instance, err := pack.Open(
-		".mc-test/launcher/parallel-instances/ve-rune",
+	client, err := repoapi.NewClient(
+		"http://127.0.0.1:8080",
+		"",
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	installation, err := java.Install(
-		ctx,
-		instance.Metadata.JavaMajor,
-		"runtimes",
-		nil,
-	)
+	manifest, err := client.Latest(ctx, "ve-rune")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	err = launcher.PrepareGame(
+	var entry pack.FileEntry
+
+	for _, file := range manifest.Files {
+		if file.Path == "config/new.txt" {
+			entry = file
+			break
+		}
+	}
+
+	if entry.Path == "" {
+		log.Fatal("file not found")
+	}
+
+	destination := ".mc-test/launcher/resume/config/new.txt"
+
+	err = client.DownloadFile(
 		ctx,
-		instance,
-		mcladapter.Installer{},
-		installation.Executable,
-		func(p minecraft.Progress) {
+		entry,
+		destination,
+		func(p download.Progress) {
 			fmt.Printf(
-				"\r%s: %d/%d",
-				p.Stage,
-				p.Current,
+				"Downloaded: %d/%d bytes\n",
+				p.Downloaded,
 				p.Total,
 			)
-
-			if p.Current == p.Total {
-				fmt.Println()
-			}
 		},
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	fmt.Println("\nGame preparation completed")
+	fmt.Println("Download completed:", destination)
 }
