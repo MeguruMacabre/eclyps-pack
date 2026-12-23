@@ -5,7 +5,7 @@ COPY third_party ./third_party
 RUN go mod download
 COPY internal ./internal
 COPY cmd/repository ./cmd/repository
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /repository ./cmd/repository
+RUN CGO_ENABLED=0 go build -tags nomsgpack -trimpath -ldflags="-s -w" -o /repository ./cmd/repository
 
 FROM alpine:3.23
 RUN addgroup -S eclyps && adduser -S -G eclyps eclyps && mkdir /data && chown eclyps:eclyps /data
