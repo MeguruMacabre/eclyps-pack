@@ -1,0 +1,11 @@
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/minecraft
+/dist/
+/book/
+.reference/
+/examples/launcher/launcher_files/
+/examples/launcher/game_dir/

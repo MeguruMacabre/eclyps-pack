@@ -1,0 +1,22 @@
+[book]
+title = "minecraft-lib-golang"
+authors = ["minecraft-lib-golang contributors"]
+description = "A Go library for building a custom Minecraft launcher"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+smart-punctuation = true
+git-repository-icon = "fab-github"
+git-repository-url = "https://github.com/syaniclauncher/minecraft-lib-golang"
+edit-url-template = "https://github.com/syaniclauncher/minecraft-lib-golang/edit/master/{path}"
+
+[output.html.search]
+enable = true
+limit-results = 30

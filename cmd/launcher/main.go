@@ -6,8 +6,11 @@ import (
 	"log"
 	"time"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/java"
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
-	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
+	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
+	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
+	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 )
 
 func main() {
@@ -17,50 +20,44 @@ func main() {
 	)
 	defer cancel()
 
-	client, err := repoapi.NewClient(
-		"http://127.0.0.1:8080",
-		"",
+	instance, err := pack.Open(
+		".mc-test/launcher/parallel-instances/ve-rune",
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	report := func(p launcher.InstallProgress) {
-		percent := 0.0
-
-		if p.FileTotal > 0 {
-			percent = float64(p.FileDownloaded) /
-				float64(p.FileTotal) * 100
-		}
-
-		fmt.Printf(
-			"[%s] %d/%d | %.1f%% | %s\n",
-			p.Stage,
-			p.Processed,
-			p.Total,
-			percent,
-			p.File,
-		)
-	}
-
-	start := time.Now()
-
-	instance, err := launcher.Install(
+	installation, err := java.Install(
 		ctx,
-		client,
-		".mc-test/launcher/instances",
-		"ve-rune",
-		report,
+		instance.Metadata.JavaMajor,
+		"runtimes",
+		nil,
 	)
 	if err != nil {
-		log.Fatalf("installation failed: %v", err)
+		log.Fatal(err)
 	}
 
-	fmt.Println("\nInstallation completed")
-	fmt.Println("Pack:", instance.Metadata.Name)
-	fmt.Println("Version:", instance.Metadata.Version)
-	fmt.Println("Instance:", instance.Dir)
-	fmt.Println("Game directory:", instance.GameDir())
-	fmt.Println("Pack directory:", instance.PackDir())
-	fmt.Println("Duration:", time.Since(start))
+	err = launcher.PrepareGame(
+		ctx,
+		instance,
+		mcladapter.Installer{},
+		installation.Executable,
+		func(p minecraft.Progress) {
+			fmt.Printf(
+				"\r%s: %d/%d",
+				p.Stage,
+				p.Current,
+				p.Total,
+			)
+
+			if p.Current == p.Total {
+				fmt.Println()
+			}
+		},
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("\nGame preparation completed")
 }
