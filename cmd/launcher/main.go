@@ -4,50 +4,60 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"time"
+	"os"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/download"
 	"github.com/MeguruMacabre/eclyps-pack/internal/java"
+	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
+	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
 )
 
 func main() {
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		10*time.Minute,
-	)
+	ctx, cancel := context.WithCancel(context.Background())
+
 	defer cancel()
 
-	report := func(p download.Progress) {
-		if p.Total <= 0 {
-			return
-		}
+	installation, err := java.Install(
+		ctx,
+		21,
+		"runtimes",
+		func(p download.Progress) {
+			if p.Total <= 0 {
+				return
+			}
 
-		percent := float64(p.Downloaded) / float64(p.Total) * 100
+			percent := float64(p.Downloaded) / float64(p.Total) * 100
 
-		fmt.Printf("\rDownloading: %.1f%%", percent)
-	}
-
-	installation, err := java.Install(ctx, 21, "runtimes", report)
+			fmt.Printf("\rDownloading Java: %.1f%%", percent)
+		},
+	)
 	if err != nil {
-		log.Fatalf("installation failed: %v", err)
+		log.Fatalf("install java: %v", err)
 	}
 
-	fmt.Println(installation.Executable)
-	fmt.Printf("%+v\n", installation.Info)
+	var builder minecraft.CommandBuilder = mcladapter.CommandBuilder{}
 
-	release, available, err := java.CheckUpdate(ctx, installation.Info)
+	req := minecraft.LaunchRequest{
+		ProfileID:      "neoforge-21.1.209",
+		RuntimeDir:     ".mc-test/game",
+		GameDir:        ".mc-test/pack",
+		JavaExecutable: installation.Executable,
+		Username:       "Meguru",
+		Demo:           false,
+		JVMArgs: []string{
+			"-Xms1G",
+			"-Xmx4G",
+		},
+	}
+
+	command, err := builder.Build(req)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("build command: %v", err)
 	}
 
-	fmt.Println("Installed:", installation.Info.RuntimeVersion)
-	fmt.Println("Latest:", release.Version)
-	fmt.Println("Update available:", available)
-
-	ver, err := java.Update(ctx, 21, "runtimes", report)
+	err = minecraft.Run(ctx, command, os.Stdout, os.Stderr)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("run command: %v", err)
 	}
-	fmt.Println(ver)
 
 }
