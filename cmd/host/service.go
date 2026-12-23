@@ -588,3 +588,37 @@ func (s *HostService) InstallUpdate() error {
 	}
 	return nil
 }
+
+func (s *HostService) RemoteVersion(id string) (string, error) {
+	ctx, finish, err := s.begin("Проверка публикации")
+	if err != nil {
+		return "", err
+	}
+	defer finish()
+	i, err := s.open(id)
+	if err != nil {
+		return "", err
+	}
+	c, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	return host.RemoteVersion(ctx, i, c)
+}
+
+func (s *HostService) DeletePublication(id, version string) error {
+	ctx, finish, err := s.begin("Удаление с Repository")
+	if err != nil {
+		return err
+	}
+	defer finish()
+	i, err := s.open(id)
+	if err != nil {
+		return err
+	}
+	c, err := s.client()
+	if err != nil {
+		return err
+	}
+	return host.DeletePublication(ctx, i, c, version)
+}

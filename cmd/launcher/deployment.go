@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	deploymentconfig "github.com/MeguruMacabre/eclyps-pack/config"
+	"github.com/MeguruMacabre/eclyps-pack/internal/appdata"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
-var appVersion = "0.4.1"
+var appVersion = "0.4.2"
 
 type deployment = deploymentconfig.Config
 
@@ -57,15 +57,5 @@ func loadDeployment(dataDir string) (deployment, error) {
 }
 
 func dataDirectory() (string, error) {
-	if dir := os.Getenv("ECLYPS_PACK_DATA_DIR"); dir != "" {
-		return filepath.Abs(dir)
-	}
-	base, err := os.UserConfigDir()
-	if runtime.GOOS == "windows" {
-		base, err = os.UserCacheDir()
-	}
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(base, "ECLYPS PACK"), nil
+	return appdata.Directory(appdata.Launcher)
 }

@@ -3,11 +3,11 @@ package main
 import (
 	"embed"
 	deploymentconfig "github.com/MeguruMacabre/eclyps-pack/config"
+	"github.com/MeguruMacabre/eclyps-pack/internal/appdata"
 	"github.com/MeguruMacabre/eclyps-pack/internal/desktopwindow"
 	"github.com/MeguruMacabre/eclyps-pack/internal/selfupdate"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"log"
-	"os"
 	"path/filepath"
 )
 
@@ -17,22 +17,25 @@ var assets embed.FS
 //go:embed build/appicon.png
 var appIcon []byte
 
-var appVersion = "0.4.1"
+var appVersion = "0.4.2"
 
 func main() {
-	dir := os.Getenv("ECLYPS_HOST_DATA_DIR")
-	if dir == "" {
-		base, err := os.UserConfigDir()
-		if err != nil {
-			log.Fatal(err)
-		}
-		dir = filepath.Join(base, "ECLYPS HOST")
+	dir, err := appdata.Directory(appdata.Host)
+	if err != nil {
+		appdata.ReportError(err)
+		log.Fatal(err)
+	}
+	if err := appdata.CleanupLegacyProfiles(appdata.Host); err != nil {
+		log.Println("Legacy WebView cleanup:", err)
+	}
+	if err := appdata.CleanupUpdates(appdata.Host, dir, appVersion); err != nil {
+		log.Println("Update cache cleanup:", err)
 	}
 	service, err := newHost(dir)
 	if err != nil {
 		log.Fatal(err)
 	}
-	app := application.New(application.Options{Server: application.ServerOptions{Host: "127.0.0.1", Port: 9246}, Name: "ECLYPS HOST", Icon: appIcon, Description: "ECLYPS pack manager", Services: []application.Service{application.NewService(service)}, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(assets)}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
+	app := application.New(application.Options{Server: application.ServerOptions{Host: "127.0.0.1", Port: 9246}, Name: "ECLYPS HOST", Icon: appIcon, Description: "ECLYPS pack manager", Services: []application.Service{application.NewService(service)}, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(assets)}, Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(dir, "webview")}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
 	deployment, err := deploymentconfig.Load()
 	if err != nil {
 		log.Fatal(err)

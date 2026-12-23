@@ -45,6 +45,7 @@ func NewRouter(
 
 	admin.PUT("/files/:sha256", files.upload)
 	admin.PUT("/packs/:id/manifest", packs.publish)
+	admin.DELETE("/packs/:id", packs.delete)
 
 	return router
 }

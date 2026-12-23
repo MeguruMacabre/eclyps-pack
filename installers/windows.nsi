@@ -112,7 +112,15 @@ Section "Application"
  MessageBox MB_ICONSTOP "Close ${PRODUCT} before installing the update and try again." /SD IDOK
  Abort
  File /oname=THIRD-PARTY-LICENSE.txt "${LICENSE}"
- WriteUninstaller "$INSTDIR\uninstall.exe"
+ ClearErrors
+ File /oname=uninstall.exe "${UNINSTALLER}"
+ IfErrors 0 +3
+ SetErrorLevel 1
+ Abort
+ WriteUninstaller "$INSTDIR\uninstall-core.exe"
+ IfErrors 0 +3
+ SetErrorLevel 1
+ Abort
  WriteRegStr HKLM "Software\ECLYPS\${APPID}" "InstallDir" "$INSTDIR"
  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayName" "${PRODUCT}"
  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayVersion" "${VERSION}"
@@ -129,9 +137,18 @@ SectionEnd
 Section "Uninstall"
  SetShellVarContext all
  SetRegView 64
+ ClearErrors
  Delete "$INSTDIR\${APPID}.exe"
+ IfErrors 0 +3
+ SetErrorLevel 1
+ Abort
+ ClearErrors
  Delete "$INSTDIR\THIRD-PARTY-LICENSE.txt"
  Delete "$INSTDIR\uninstall.exe"
+ Delete "$INSTDIR\uninstall-core.exe"
+ IfErrors 0 +3
+ SetErrorLevel 1
+ Abort
  RMDir "$INSTDIR"
  Delete "$SMPROGRAMS\ECLYPS\${PRODUCT}.lnk"
  Delete "$DESKTOP\${PRODUCT}.lnk"

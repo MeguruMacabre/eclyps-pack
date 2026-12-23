@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version="${ECLYPS_VERSION:-0.4.1}"
+version="${ECLYPS_VERSION:-0.4.2}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Use X.Y.Z version"; exit 1; }
 target="${1:-native}"
 hostos="$(go env GOHOSTOS)"
@@ -40,16 +40,20 @@ for app in launcher host; do
     bin="$bin.exe"
     resource="cmd/$app/wails_windows_${arch}.syso"
     setup_resource="cmd/setup/setup_windows_${arch}.syso"
-    trap 'rm -f "$resource" "$setup_resource" cmd/setup/payload/installer.exe cmd/setup/payload/webview.exe cmd/setup/ui/{cover.png,icon.png,Play-400.ttf,Play-700.ttf}' EXIT
+    trap 'rm -f "$out/.maintenance-$id.exe" "$resource" "$setup_resource" cmd/setup/payload/installer.exe cmd/setup/payload/webview.exe cmd/setup/ui/{cover.png,icon.png,Play-400.ttf,Play-700.ttf}' EXIT
     go run ./scripts/windows-resource "$arch" "cmd/$app/build/windows/icon.ico" "cmd/$app/build/windows/wails.exe.manifest" "cmd/$app/build/windows/info.json" "$resource" "$version" user
     CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -tags production -ldflags="$flags -H windowsgui" -o "$bin" "./cmd/$app"
-    "${MAKENSIS:-makensis}" "-DPRODUCT=$product" "-DAPPID=$id" "-DVERSION=$version" "-DOUTPUT=$(pwd)/cmd/setup/payload/installer.exe" "-DBINARY=$bin" "-DICON=$(pwd)/cmd/$app/build/windows/icon.ico" "-DLICENSE=$(pwd)/third_party/minecraft-lib-golang/LICENSE" "-DWEBVIEW=$webview" "-DHEADER=$(pwd)/installers/generated/header.bmp" "-DSIDEBAR=$(pwd)/installers/generated/sidebar.bmp" installers/windows.nsi
     installer="$out/$id-$version-$target-setup.exe"
-    cp "$webview" cmd/setup/payload/webview.exe
     cp cmd/launcher/frontend/public/design/imgContent.png cmd/setup/ui/cover.png
     cp "cmd/$app/build/appicon.png" cmd/setup/ui/icon.png
     cp cmd/launcher/frontend/public/fonts/Play-{400,700}.ttf cmd/setup/ui/
     go run ./scripts/windows-resource "$arch" "cmd/$app/build/windows/icon.ico" "cmd/$app/build/windows/wails.exe.manifest" "cmd/$app/build/windows/info.json" "$setup_resource" "$version" admin
+    maintenance="$out/.maintenance-$id.exe"
+    rm -f cmd/setup/payload/{installer,webview}.exe
+    CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -trimpath -tags production -ldflags="-s -w -H windowsgui -X 'main.product=$product' -X main.appID=$id -X main.appVersion=$version -X main.mode=uninstall" -o "$maintenance" ./cmd/setup
+    "${MAKENSIS:-makensis}" "-DPRODUCT=$product" "-DAPPID=$id" "-DVERSION=$version" "-DOUTPUT=$(pwd)/cmd/setup/payload/installer.exe" "-DBINARY=$bin" "-DUNINSTALLER=$maintenance" "-DICON=$(pwd)/cmd/$app/build/windows/icon.ico" "-DLICENSE=$(pwd)/third_party/minecraft-lib-golang/LICENSE" "-DWEBVIEW=$webview" "-DHEADER=$(pwd)/installers/generated/header.bmp" "-DSIDEBAR=$(pwd)/installers/generated/sidebar.bmp" installers/windows.nsi
+    cp "$webview" cmd/setup/payload/webview.exe
+    rm -f "$maintenance"
     CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -trimpath -tags production -ldflags="-s -w -H windowsgui -X 'main.product=$product' -X main.appID=$id -X main.appVersion=$version" -o "$installer" ./cmd/setup
     rm -f "$resource" "$setup_resource" cmd/setup/payload/installer.exe cmd/setup/payload/webview.exe cmd/setup/ui/{cover.png,icon.png,Play-400.ttf,Play-700.ttf}
     trap - EXIT

@@ -1,6 +1,8 @@
-# ECLYPS PACK 0.4.1
+# ECLYPS PACK 0.4.2
 
 **[Руководство по установщикам, Docker и обновлениям](RELEASE-GUIDE.md)**
+
+**[Обновление до 0.4.2: миграция, удаление и Repository](RELEASE-0.4.2.md)**
 
 **[Обновление 0.4.0 → 0.4.1 и проверка Windows](RELEASE-0.4.1.md)**
 

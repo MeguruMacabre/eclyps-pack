@@ -133,7 +133,7 @@ function defaultArt() {
   );
 }
 export default function App() {
-  const [version,setVersion]=useState("0.4.0");
+  const [version,setVersion]=useState("…");
   const [list, setList] = useState<Meta[]>([]);
   const [local, setLocal] = useState<Local>();
   const [draft, setDraft] = useState<Draft>(initial);
@@ -296,6 +296,26 @@ export default function App() {
           if (test) await select(selected);
           else create();
         }),
+    });
+  }
+  function deletePublication() {
+    setMenu(false);
+    const id = selected;
+    void run("Проверка публикации", async () => {
+      const version = await call<string>("RemoteVersion", id);
+      setConfirm({
+        title: version ? "Удалить сборку с Repository?" : "Очистить статус публикации?",
+        description: version
+          ? `${local?.Metadata.name || id} · ${version}. Все опубликованные версии исчезнут с сервера. Локальная сборка и данные игроков останутся.`
+          : "Сборки уже нет на сервере. Локальный статус публикации будет сброшен; файлы останутся.",
+        run: () => void run("Удаление с Repository", async () => {
+          if (dirty) await call("Save", id, draft);
+          await call("DeletePublication", id, version);
+          await refreshList();
+          await select(id);
+          setMessage("Сборка снята с публикации");
+        }),
+      });
     });
   }
   const image = draft.Icon === "remove" ? "" : draft.Icon || local?.Icon;
@@ -744,7 +764,10 @@ export default function App() {
                             cls="red"
                             onClick={() => deletePack(false)}
                           >
-                            Удалить сборку
+                            Удалить локальную сборку
+                          </Btn>
+                          <Btn icon="trash" cls="red" onClick={deletePublication}>
+                            Удалить с Repository
                           </Btn>
                         </div>
                       )}

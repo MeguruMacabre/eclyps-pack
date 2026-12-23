@@ -760,7 +760,7 @@ export default function App() {
             {prefs ? `${prefs.Settings.ram_gib}/${prefs.TotalRAM} GB` : "— GB"}
           </span>
         </div>
-        <div className="version">{availableUpdate?<button className="text-button" onClick={()=>setSettingsOpen(true)} title="Доступно обновление">↑ ECLYPS {availableUpdate}</button>:<>ECLYPS {prefs?.Version || "0.4.0"}</>}</div>
+        <div className="version">{availableUpdate?<button className="text-button" onClick={()=>setSettingsOpen(true)} title="Доступно обновление">↑ ECLYPS {availableUpdate}</button>:<>ECLYPS {prefs?.Version || "…"}</>}</div>
       </footer>
       {profileOpen && (
         <div className="profile-panel popover">

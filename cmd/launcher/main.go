@@ -6,6 +6,7 @@ import (
 	"log"
 	"path/filepath"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/appdata"
 	"github.com/MeguruMacabre/eclyps-pack/internal/desktopwindow"
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
@@ -22,7 +23,14 @@ var appIcon []byte
 func main() {
 	dataDir, err := dataDirectory()
 	if err != nil {
+		appdata.ReportError(err)
 		log.Fatal(err)
+	}
+	if err := appdata.CleanupLegacyProfiles(appdata.Launcher); err != nil {
+		log.Println("Legacy WebView cleanup:", err)
+	}
+	if err := appdata.CleanupUpdates(appdata.Launcher, dataDir, appVersion); err != nil {
+		log.Println("Update cache cleanup:", err)
 	}
 	deployment, err := loadDeployment(dataDir)
 	if err != nil {
@@ -68,6 +76,7 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
+		Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(dataDir, "webview")},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},

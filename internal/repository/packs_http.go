@@ -128,3 +128,20 @@ func (s *PackStore) catalog(c *gin.Context) {
 
 	c.JSON(http.StatusOK, entries)
 }
+
+func (s *PackStore) delete(c *gin.Context) {
+	err := s.Delete(c.Param("id"), c.Query("version"))
+	switch {
+	case err == nil:
+		c.Status(http.StatusNoContent)
+	case errors.Is(err, ErrInvalidPackID), errors.Is(err, ErrInvalidVersion):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, os.ErrNotExist):
+		c.Status(http.StatusNotFound)
+	case errors.Is(err, ErrPublicationChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		slog.Error("delete pack failed", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "deletion failed"})
+	}
+}

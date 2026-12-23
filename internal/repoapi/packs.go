@@ -123,3 +123,22 @@ func (c *Client) Publish(
 
 	return nil
 }
+
+func (c *Client) DeletePack(ctx context.Context, id, version string) error {
+	if !pack.ValidID(id) || !pack.ValidVersion(version) {
+		return fmt.Errorf("invalid release")
+	}
+	req, err := c.newRequest(ctx, http.MethodDelete, "/api/v1/admin/packs/"+id+"?version="+url.QueryEscape(version), nil, true)
+	if err != nil {
+		return err
+	}
+	resp, err := c.do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("unexpected delete response: %d", resp.StatusCode)
+	}
+	return nil
+}

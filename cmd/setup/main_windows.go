@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"fmt"
+	"github.com/MeguruMacabre/eclyps-pack/internal/appdata"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -22,17 +23,20 @@ var assets embed.FS
 
 var product = "ECLYPS PACK"
 var appID = "eclyps-launcher"
-var appVersion = "0.4.1"
+var appVersion = "0.4.2"
 
 type SetupInfo struct {
 	Product, Version, Directory string
 	Existing                    bool
+	Uninstall                   bool
+	DataDirectories             []string
 }
 type SetupService struct {
 	app     *application.App
 	mu      sync.Mutex
 	running bool
 	window  application.Window
+	removed bool
 }
 
 func registeredPath() string {
@@ -62,7 +66,8 @@ func productPath(parent string) (string, error) {
 func (s *SetupService) Info() SetupInfo {
 	old := registeredPath()
 	if old != "" {
-		return SetupInfo{product, appVersion, old, true}
+		dirs, _ := appdata.DataDirectories(role())
+		return SetupInfo{Product: product, Version: appVersion, Directory: old, Existing: true, Uninstall: mode == "uninstall", DataDirectories: dirs}
 	}
 	pf := os.Getenv("ProgramW6432")
 	if pf == "" {
@@ -71,7 +76,7 @@ func (s *SetupService) Info() SetupInfo {
 	if pf == "" {
 		pf = `C:\Program Files`
 	}
-	return SetupInfo{product, appVersion, filepath.Join(pf, "ECLYPS", product), false}
+	return SetupInfo{Product: product, Version: appVersion, Directory: filepath.Join(pf, "ECLYPS", product), Uninstall: mode == "uninstall"}
 }
 func (s *SetupService) Browse(current string) (string, error) {
 	dir := filepath.Dir(current)
@@ -89,6 +94,9 @@ func (s *SetupService) Browse(current string) (string, error) {
 }
 func (s *SetupService) Normalize(path string) (string, error) { return productPath(path) }
 func (s *SetupService) Install(path string) error {
+	if mode != "install" {
+		return fmt.Errorf("недопустимая операция")
+	}
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
@@ -105,6 +113,9 @@ func (s *SetupService) Install(path string) error {
 		return fmt.Errorf("Обновление устанавливается в текущий каталог приложения: %s", current)
 	}
 	// A different path must be a dedicated application folder, never an arbitrary root.
+	if err := waitWritable(filepath.Join(dest, appID+".exe")); err != nil {
+		return err
+	}
 	payload, err := assets.ReadFile("payload/installer.exe")
 	if err != nil {
 		return err
@@ -113,7 +124,7 @@ func (s *SetupService) Install(path string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temp)
+	defer cleanupAfterExit(temp)
 	exe := filepath.Join(temp, "install.exe")
 	if err := os.WriteFile(exe, payload, 0600); err != nil {
 		return err
@@ -130,6 +141,30 @@ func (s *SetupService) Install(path string) error {
 	}
 	return nil
 }
+func (s *SetupService) Uninstall(full bool) error {
+	if mode != "uninstall" {
+		return fmt.Errorf("недопустимая операция")
+	}
+	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		return fmt.Errorf("операция уже выполняется")
+	}
+	s.running = true
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.running = false; s.mu.Unlock() }()
+	if !s.removed {
+		if err := removeApplication(registeredPath()); err != nil {
+			return err
+		}
+		s.removed = true
+	}
+	if err := appdata.Cleanup(role(), full); err != nil {
+		return fmt.Errorf("приложение удалено, но некоторые данные заняты. Закройте игру и повторите очистку: %w", err)
+	}
+	return nil
+}
+
 func (s *SetupService) Close() error {
 	s.mu.Lock()
 	running := s.running
@@ -169,7 +204,7 @@ func ensureWebView() error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer cleanupAfterExit(dir)
 	path := filepath.Join(dir, "WebView2Setup.exe")
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return err
@@ -190,7 +225,43 @@ func fatal(err error) {
 	windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONERROR)
 }
 func main() {
-	if err := ensureWebView(); err != nil {
+	started, err := launchMaintenance()
+	if err != nil {
+		fatal(err)
+		return
+	}
+	if started {
+		return
+	}
+	if mode == "uninstall" {
+		exe, err := os.Executable()
+		if err != nil {
+			fatal(err)
+			return
+		}
+		dir := filepath.Dir(exe)
+		// Never remove arbitrary directories passed on a command line.
+		if len(os.Args) == 3 && os.Args[1] == "--temporary" &&
+			strings.HasPrefix(filepath.Base(dir), "eclyps-maintenance-") &&
+			strings.EqualFold(filepath.Dir(dir), filepath.Clean(os.TempDir())) &&
+			strings.EqualFold(filepath.Base(exe), "maintenance.exe") {
+			defer cleanupAfterExit(dir)
+		} else {
+			fatal(fmt.Errorf("некорректный запуск деинсталлятора"))
+			return
+		}
+		if !hasWebView() {
+			title, _ := windows.UTF16PtrFromString(product)
+			message, _ := windows.UTF16PtrFromString("Удалить приложение? Сборки, миры и настройки останутся.")
+			answer, _ := windows.MessageBox(0, message, title, windows.MB_YESNO|windows.MB_ICONQUESTION)
+			if answer == 6 {
+				if err := (&SetupService{}).Uninstall(false); err != nil {
+					fatal(err)
+				}
+			}
+			return
+		}
+	} else if err := ensureWebView(); err != nil {
 		fatal(fmt.Errorf("Не удалось подготовить WebView2: %w", err))
 		return
 	}
@@ -199,9 +270,15 @@ func main() {
 		fatal(err)
 		return
 	}
+	profile, err := os.MkdirTemp("", "eclyps-profile-")
+	if err != nil {
+		fatal(err)
+		return
+	}
+	defer cleanupAfterExit(profile)
 	s := &SetupService{}
 	icon, _ := assets.ReadFile("ui/icon.png")
-	app := application.New(application.Options{Name: product + " Setup", Icon: icon, Services: []application.Service{application.NewService(s)}, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(ui)}})
+	app := application.New(application.Options{Windows: application.WindowsOptions{WebviewUserDataPath: profile}, Name: product + " Setup", Icon: icon, Services: []application.Service{application.NewService(s)}, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(ui)}})
 	s.app = app
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{Title: product + " Setup", Width: 900, Height: 510, MinWidth: 900, MinHeight: 510, DisableResize: true, Frameless: true, BackgroundColour: application.NewRGB(22, 22, 29), URL: "/"})
 	s.window = win
