@@ -5,14 +5,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
-	"github.com/MeguruMacabre/eclyps-pack/internal/download"
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
-	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
-	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
-	"github.com/MeguruMacabre/eclyps-pack/internal/settings"
 )
 
 func main() {
@@ -22,66 +19,89 @@ func main() {
 	)
 	defer cancel()
 
-	instance, err := pack.Open(
-		".mc-test/launcher/resume-instances/ve-rune",
+	dir := os.Getenv("ECLYPS_SERVICE_DIR")
+
+	if dir == "" {
+		log.Fatal("ECLYPS_SERVICE_DIR is not set")
+	}
+
+	service, err := launcher.NewService(
+		launcher.ServiceOptions{
+			InstancesDir:         ".mc-test/launcher/resume-instances",
+			RuntimesDir:          "runtimes",
+			SettingsPath:         filepath.Join(dir, "settings.json"),
+			DefaultRepositoryURL: "http://127.0.0.1:8080",
+		},
+		mcladapter.Installer{},
+		mcladapter.CommandBuilder{},
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	total, err := settings.TotalMemory()
+	recovery, err := service.RecoverPending(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	config := settings.Defaults(
-		total,
-		"http://127.0.0.1:8080",
-		"",
-	)
+	fmt.Println("Recovery results:", recovery)
 
+	config := service.Settings()
 	config.Username = "Meguru"
 
-	var manager minecraft.ProcessManager
+	if err := service.SaveSettings(config); err != nil {
+		log.Fatal(err)
+	}
 
-	status, err := launcher.StartGame(
+	logPath := filepath.Join(dir, "minecraft.log")
+
+	gameLog, err := os.Create(logPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer gameLog.Close()
+
+	status, err := service.Launch(
 		ctx,
-		instance,
-		mcladapter.CommandBuilder{},
-		&manager,
-		launcher.LaunchRequest{
-			Settings:    config,
-			RuntimesDir: "runtimes",
-			Demo:        true,
+		"ve-rune",
+		launcher.LaunchSession{
+			Demo: true,
 		},
-		os.Stdout,
-		os.Stderr,
-		func(p download.Progress) {
-			if p.Total > 0 {
-				fmt.Printf(
-					"\rDownloading Java: %.1f%%",
-					float64(p.Downloaded)/
-						float64(p.Total)*100,
-				)
-			}
-		},
+		gameLog,
+		gameLog,
+		nil,
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	fmt.Println("\nMinecraft started")
-	fmt.Println("Pack:", status.PackID)
-	fmt.Println("PID:", status.PID)
-	fmt.Println("RAM:", config.RAMGiB, "GiB")
-	fmt.Println("JVM arguments:", config.JVMArgs)
+	fmt.Println("Minecraft started:", status.PID)
+	fmt.Println("Game log:", logPath)
 
-	status, err = manager.Wait(context.Background())
+	_, err = service.Verify(ctx, "ve-rune", nil)
+	if err == nil {
+		log.Fatal("verification allowed during gameplay")
+	}
+
+	fmt.Println("Operation correctly rejected:", err)
+	fmt.Println("State:", service.State())
+
+	status, err = service.WaitGame(context.Background())
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	fmt.Println("\nMinecraft exited")
-	fmt.Println("Exit code:", status.ExitCode)
-	fmt.Println("Error:", status.Error)
+	fmt.Println("\nMinecraft exited:", status.ExitCode)
+
+	if status.ExitCode != 0 {
+		log.Fatalf("game exited with error: %s", status.Error)
+	}
+
+	verification, err := service.Verify(ctx, "ve-rune", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("Verification completed:", verification.Valid)
+	fmt.Println("\n=== ALL CHECKS PASSED ===")
 }
