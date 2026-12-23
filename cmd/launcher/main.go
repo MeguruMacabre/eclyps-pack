@@ -1,19 +1,32 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
-	"reflect"
+	"time"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/download"
+	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
+	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft"
+	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
+	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/settings"
 )
 
 func main() {
-	path := os.Getenv("ECLYPS_SETTINGS_PATH")
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		10*time.Minute,
+	)
+	defer cancel()
 
-	if path == "" {
-		log.Fatal("ECLYPS_SETTINGS_PATH is not set")
+	instance, err := pack.Open(
+		".mc-test/launcher/resume-instances/ve-rune",
+	)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	total, err := settings.TotalMemory()
@@ -21,49 +34,54 @@ func main() {
 		log.Fatal(err)
 	}
 
-	defaults := settings.Defaults(
+	config := settings.Defaults(
 		total,
 		"http://127.0.0.1:8080",
 		"",
 	)
 
-	config, err := settings.Load(path, defaults)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	fmt.Printf(
-		"Total memory: %.2f GiB\n",
-		float64(total)/float64(settings.GiB),
-	)
-
-	fmt.Println("Recommended RAM:", defaults.RAMGiB)
-
 	config.Username = "Meguru"
-	config.RepositoryURL = "http://127.0.0.1:9090"
 
-	if err := settings.Save(path, config); err != nil {
-		log.Fatal(err)
-	}
+	var manager minecraft.ProcessManager
 
-	loaded, err := settings.Load(path, defaults)
+	status, err := launcher.StartGame(
+		ctx,
+		instance,
+		mcladapter.CommandBuilder{},
+		&manager,
+		launcher.LaunchRequest{
+			Settings:    config,
+			RuntimesDir: "runtimes",
+			Demo:        true,
+		},
+		os.Stdout,
+		os.Stderr,
+		func(p download.Progress) {
+			if p.Total > 0 {
+				fmt.Printf(
+					"\rDownloading Java: %.1f%%",
+					float64(p.Downloaded)/
+						float64(p.Total)*100,
+				)
+			}
+		},
+	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	if !reflect.DeepEqual(config, loaded) {
-		log.Fatal("settings mismatch")
-	}
+	fmt.Println("\nMinecraft started")
+	fmt.Println("Pack:", status.PackID)
+	fmt.Println("PID:", status.PID)
+	fmt.Println("RAM:", config.RAMGiB, "GiB")
+	fmt.Println("JVM arguments:", config.JVMArgs)
 
-	fmt.Printf("\nLoaded settings:\n%+v\n", loaded)
-
-	loaded.ResetRepository(defaults)
-
-	if err := settings.Save(path, loaded); err != nil {
+	status, err = manager.Wait(context.Background())
+	if err != nil {
 		log.Fatal(err)
 	}
 
-	fmt.Println("\nReset repository:", loaded.RepositoryURL)
-	fmt.Println("Username preserved:", loaded.Username)
-	fmt.Println("RAM preserved:", loaded.RAMGiB)
+	fmt.Println("\nMinecraft exited")
+	fmt.Println("Exit code:", status.ExitCode)
+	fmt.Println("Error:", status.Error)
 }
