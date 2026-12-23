@@ -31,3 +31,9 @@ deployment.local.json
 
 # Frontend
 node_modules/
+/cmd/launcher/frontend/node_modules/
+/cmd/launcher/frontend/bindings/
+/cmd/launcher/frontend/dist/*
+!/cmd/launcher/frontend/dist/.gitkeep
+/cmd/launcher/bin/
+/cmd/launcher/.task/

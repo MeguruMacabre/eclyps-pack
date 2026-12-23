@@ -2,34 +2,36 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"embed"
 	"log"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/launcher"
 	"github.com/MeguruMacabre/eclyps-pack/internal/minecraft/mcladapter"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+//go:embed all:frontend/dist
+var assets embed.FS
+
 func main() {
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		10*time.Minute,
-	)
-	defer cancel()
+	dataDir := os.Getenv("ECLYPS_PACK_DATA_DIR")
 
-	dir := os.Getenv("ECLYPS_SERVICE_DIR")
-
-	if dir == "" {
-		log.Fatal("ECLYPS_SERVICE_DIR is not set")
+	if dataDir == "" {
+		log.Fatal("ECLYPS_PACK_DATA_DIR is not set")
 	}
 
-	service, err := launcher.NewService(
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	core, err := launcher.NewService(
 		launcher.ServiceOptions{
-			InstancesDir:         ".mc-test/launcher/resume-instances",
-			RuntimesDir:          "runtimes",
-			SettingsPath:         filepath.Join(dir, "settings.json"),
+			InstancesDir:         filepath.Join(dataDir, "instances"),
+			RuntimesDir:          filepath.Join(dataDir, "runtimes"),
+			SettingsPath:         filepath.Join(dataDir, "settings.json"),
 			DefaultRepositoryURL: "http://127.0.0.1:8080",
 		},
 		mcladapter.Installer{},
@@ -39,69 +41,44 @@ func main() {
 		log.Fatal(err)
 	}
 
-	recovery, err := service.RecoverPending(ctx)
+	recovery, err := core.RecoverPending(context.Background())
 	if err != nil {
-		log.Fatal(err)
+		log.Println("Recovery failed:", err)
 	}
 
-	fmt.Println("Recovery results:", recovery)
-
-	config := service.Settings()
-	config.Username = "Meguru"
-
-	if err := service.SaveSettings(config); err != nil {
-		log.Fatal(err)
+	for _, result := range recovery {
+		log.Printf("Recovery: %+v", result)
 	}
 
-	logPath := filepath.Join(dir, "minecraft.log")
-
-	gameLog, err := os.Create(logPath)
-	if err != nil {
-		log.Fatal(err)
+	desktop := &DesktopService{
+		core: core,
 	}
-	defer gameLog.Close()
 
-	status, err := service.Launch(
-		ctx,
-		"ve-rune",
-		launcher.LaunchSession{
-			Demo: true,
+	app := application.New(application.Options{
+		Name:        "ECLYPS PACK",
+		Description: "Minecraft modpack launcher",
+		Services: []application.Service{
+			application.NewService(desktop),
 		},
-		gameLog,
-		gameLog,
-		nil,
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+	})
+
+	app.Window.NewWithOptions(
+		application.WebviewWindowOptions{
+			Title:            "ECLYPS PACK",
+			Width:            1280,
+			Height:           720,
+			BackgroundColour: application.NewRGB(18, 18, 18),
+			URL:              "/",
+		},
 	)
-	if err != nil {
+
+	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
-
-	fmt.Println("Minecraft started:", status.PID)
-	fmt.Println("Game log:", logPath)
-
-	_, err = service.Verify(ctx, "ve-rune", nil)
-	if err == nil {
-		log.Fatal("verification allowed during gameplay")
-	}
-
-	fmt.Println("Operation correctly rejected:", err)
-	fmt.Println("State:", service.State())
-
-	status, err = service.WaitGame(context.Background())
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	fmt.Println("\nMinecraft exited:", status.ExitCode)
-
-	if status.ExitCode != 0 {
-		log.Fatalf("game exited with error: %s", status.Error)
-	}
-
-	verification, err := service.Verify(ctx, "ve-rune", nil)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	fmt.Println("Verification completed:", verification.Valid)
-	fmt.Println("\n=== ALL CHECKS PASSED ===")
 }
