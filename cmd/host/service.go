@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	deploymentconfig "github.com/MeguruMacabre/eclyps-pack/config"
 	"github.com/MeguruMacabre/eclyps-pack/internal/download"
@@ -406,6 +407,10 @@ func (s *HostService) SyncTest(id string) error {
 	if err != nil {
 		return err
 	}
+	if i.Metadata.Platform != pack.Platform() {
+		return fmt.Errorf("тестовый запуск доступен только на платформе %s", i.Metadata.Platform)
+	}
+
 	_, err = host.SyncTest(ctx, i, filepath.Join(s.dir, "testing"), s.report)
 	return err
 }
@@ -419,6 +424,10 @@ func (s *HostService) Play(id string) error {
 	if err != nil {
 		return err
 	}
+	if i.Metadata.Platform != pack.Platform() {
+		return fmt.Errorf("тестовый запуск доступен только на платформе %s", i.Metadata.Platform)
+	}
+
 	c := s.GetConfig()
 	if c.Username == "" {
 		return fmt.Errorf("set your nickname in Host settings")
@@ -595,15 +604,11 @@ func (s *HostService) RemoteVersion(id string) (string, error) {
 		return "", err
 	}
 	defer finish()
-	i, err := s.open(id)
-	if err != nil {
-		return "", err
-	}
 	c, err := s.client()
 	if err != nil {
 		return "", err
 	}
-	return host.RemoteVersion(ctx, i, c)
+	return host.RemoteVersion(ctx, pack.Instance{Metadata: pack.Metadata{ID: id}}, c)
 }
 
 func (s *HostService) DeletePublication(id, version string) error {
@@ -612,13 +617,59 @@ func (s *HostService) DeletePublication(id, version string) error {
 		return err
 	}
 	defer finish()
-	i, err := s.open(id)
-	if err != nil {
-		return err
+	if !pack.ValidID(id) {
+		return fmt.Errorf("invalid pack ID")
 	}
 	c, err := s.client()
 	if err != nil {
 		return err
 	}
+	i, err := s.open(id)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := c.CheckAdmin(ctx); err != nil {
+			return err
+		}
+		return c.DeletePack(ctx, id, version)
+	}
+	if err != nil {
+		return err
+	}
 	return host.DeletePublication(ctx, i, c, version)
+}
+
+func (s *HostService) GetRemoteList() ([]pack.CatalogEntry, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	c, err := s.client()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.CheckAdmin(ctx); err != nil {
+		return nil, err
+	}
+	entries, err := c.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		return strings.ToLower(entries[i].Metadata.Name) < strings.ToLower(entries[j].Metadata.Name)
+	})
+	return entries, nil
+}
+
+func (s *HostService) Import(id string) (LocalPack, error) {
+	ctx, finish, err := s.begin("Загрузка сборки из Repository")
+	if err != nil {
+		return LocalPack{}, err
+	}
+	defer finish()
+	c, err := s.client()
+	if err != nil {
+		return LocalPack{}, err
+	}
+	i, err := host.Import(ctx, filepath.Join(s.dir, "instances"), id, c, s.report)
+	if err != nil {
+		return LocalPack{}, err
+	}
+	return s.GetPack(i.Metadata.ID)
 }

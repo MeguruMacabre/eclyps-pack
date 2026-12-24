@@ -35,12 +35,6 @@ func Update(
 		return pack.Instance{}, err
 	}
 
-	if plan.RuntimeChanged {
-		return pack.Instance{}, fmt.Errorf(
-			"game runtime changed; update is not supported yet",
-		)
-	}
-
 	if err := ensureNoConflicts(
 		ctx,
 		instance,
@@ -86,11 +80,27 @@ func Update(
 		return pack.Instance{}, err
 	}
 
-	if err := ensureNoConflicts(
-		ctx,
-		instance,
-		plan,
-	); err != nil {
+	if plan.RuntimeChanged {
+		gameFiles := append([]pack.FileEntry{}, plan.RuntimeChanges.Added...)
+		for _, c := range plan.RuntimeChanges.Modified {
+			gameFiles = append(gameFiles, c.Current)
+		}
+		if len(gameFiles) > 0 {
+			_, err := downloadPackFiles(ctx, client, filepath.Join(stageDir, "game"), gameFiles, func(p InstallProgress) {
+				p.Stage = "game"
+				p.Detail = p.File
+				p.StepCurrent = p.DownloadedBytes
+				p.StepTotal = p.TotalBytes
+				if report != nil {
+					report(p)
+				}
+			})
+			if err != nil {
+				return pack.Instance{}, err
+			}
+		}
+	}
+	if err := ensureNoConflicts(ctx, instance, plan); err != nil {
 		return pack.Instance{}, err
 	}
 
@@ -241,6 +251,7 @@ func buildUpdateMoves(
 	var moves []updateMove
 
 	addMove := func(
+		tree string,
 		entry pack.FileEntry,
 		downloaded bool,
 		replace bool,
@@ -250,7 +261,7 @@ func buildUpdateMoves(
 			return err
 		}
 
-		target := filepath.Join("pack", path)
+		target := filepath.Join(tree, path)
 
 		move := updateMove{
 			target: target,
@@ -263,11 +274,11 @@ func buildUpdateMoves(
 		}
 
 		if downloaded {
-			move.source = filepath.Join(
-				stageRel,
-				"files",
-				path,
-			)
+			dir := "files"
+			if tree == "game" {
+				dir = "game"
+			}
+			move.source = filepath.Join(stageRel, dir, path)
 		}
 
 		moves = append(moves, move)
@@ -276,23 +287,38 @@ func buildUpdateMoves(
 	}
 
 	for _, entry := range plan.Changes.Removed {
-		if err := addMove(entry, false, true); err != nil {
+		if err := addMove("pack", entry, false, true); err != nil {
 			return nil, err
 		}
 	}
 
 	for _, entry := range plan.Changes.Added {
-		if err := addMove(entry, true, false); err != nil {
+		if err := addMove("pack", entry, true, false); err != nil {
 			return nil, err
 		}
 	}
 
 	for _, change := range plan.Changes.Modified {
-		if err := addMove(change.Current, true, true); err != nil {
+		if err := addMove("pack", change.Current, true, true); err != nil {
 			return nil, err
 		}
 	}
 
+	for _, f := range plan.RuntimeChanges.Removed {
+		if err := addMove("game", f, false, true); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range plan.RuntimeChanges.Added {
+		if err := addMove("game", f, true, false); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range plan.RuntimeChanges.Modified {
+		if err := addMove("game", f.Current, true, true); err != nil {
+			return nil, err
+		}
+	}
 	for _, name := range []string{
 		"pack.json",
 		"manifest.json",

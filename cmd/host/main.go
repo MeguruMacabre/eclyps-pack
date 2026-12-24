@@ -17,7 +17,7 @@ var assets embed.FS
 //go:embed build/appicon.png
 var appIcon []byte
 
-var appVersion = "0.4.2"
+var appVersion = "0.4.3"
 
 func main() {
 	dir, err := appdata.Directory(appdata.Host)

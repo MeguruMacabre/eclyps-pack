@@ -202,6 +202,7 @@ export default function App() {
   const [options, setOptions] = useState(false);
   const [notice, setNotice] = useState("");
   const [availableUpdate,setAvailableUpdate]=useState("");
+  const [updateReady,setUpdateReady]=useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<Confirm>();
   const [verification, setVerification] = useState<{
@@ -349,7 +350,7 @@ export default function App() {
     setOptions(false);
     try {
       const result = await api.action(action, id);
-      if (["install", "reinstall", "repair_game", "play"].includes(action)) {
+      if (["install", "update", "reinstall", "repair_game", "play"].includes(action)) {
         try {
           const status = await api.java();
           setJava(old => ({ ...status, Latest: old?.Latest || "", Checked: old?.Checked || false, CheckProblem: old?.CheckProblem || "", UpdateAvailable: Boolean(old?.UpdateAvailable && old.Version === status.Version) }));
@@ -363,7 +364,8 @@ export default function App() {
         setNotice("Операция завершена");
       }
     } catch (e) {
-      setError(errorText(e));
+      if(errorText(e).includes("context canceled"))setNotice("Операция отменена");
+      else setError(errorText(e));
     } finally {
       try {
         setState(await api.state());
@@ -427,7 +429,7 @@ export default function App() {
       ? "ИГРАТЬ"
       : busy
         ? "ОТМЕНИТЬ"
-        : actionLabels[action];
+        : pack?.Status==="unpublished" ? "НЕДОСТУПНА" : actionLabels[action];
   const progress = state?.Progress;
   const stepProgress = progress?.Stage === "java" || progress?.Stage === "game";
   const pTotal =
@@ -447,9 +449,14 @@ export default function App() {
   const percent =
     pTotal > 0 ? Math.min(100, Math.max(0, (pCurrent / pTotal) * 100)) : 0;
   const installed =
-    Boolean(pack?.InstalledVersion) || pack?.Status === "repair_required";
+    !!pack && pack.Status !== "not_installed";
+  const published = pack?.Status !== "unpublished";
   const playable =
-    !!pack && pack.Compatible && catalog.Online && !running && !loading;
+    !!pack && published && pack.Compatible && catalog.Online && !running && !loading;
+  const groups=[
+    {label:"Установленные", items:catalog.Items.filter(item=>item.Status!=="not_installed")},
+    {label:"Доступные", items:catalog.Items.filter(item=>item.Status==="not_installed")}
+  ];
   return (
     <main className="shell">
       <header className="topbar">
@@ -536,7 +543,10 @@ export default function App() {
               {!catalog.Online && <button className="secondary" onClick={() => void refresh()}>Повторить</button>}
             </div>
           ) : (
-            catalog.Items.map((item) => {
+            groups.map(group=><section className="pack-category" key={group.label}>
+              <h3>{group.label}<span>{group.items.length}</span></h3>
+              {group.items.length===0&&<div className="category-empty">Нет сборок</div>}
+              {group.items.map((item) => {
               const m = item.Remote.metadata;
               return (
                 <div className="pack-wrapper" key={m.id}>
@@ -569,6 +579,7 @@ export default function App() {
                               : "—"}
                       </small>
                     </span>
+                    {item.Status==="unpublished" && <span className="update-dot unavailable" title="Удалена из репозитория"/>}
                     {item.Status === "update_available" && (
                       <span
                         className="update-dot"
@@ -578,7 +589,8 @@ export default function App() {
                   </button>
                 </div>
               );
-            })
+            })}
+            </section>)
           )}
         </aside>
         <section className="content" aria-label="Выбранная сборка">
@@ -591,9 +603,9 @@ export default function App() {
               />
               {panorama && panoramaOn && <Panorama capture={panorama} />}
               <div className="cover-shade" />
-              {!pack.Compatible && (
+              {(!published || !pack.Compatible || (!catalog.Online && !loading)) && (
                 <div className="platform-warning">
-                  {pack.Problem || "Сборка недоступна на этой платформе"}
+                  {!catalog.Online ? "Нет подключения к Repository" : !published ? "Сборка удалена из репозитория. Локальные файлы сохранены." : pack.Problem || "Сборка недоступна на этой платформе"}
                 </div>
               )}
               <div className="actions">
@@ -663,14 +675,14 @@ export default function App() {
                       Проверить файлы
                     </button>
                     <button
-                      disabled={blocked || !options || !catalog.Online}
+                      disabled={blocked || !options || !catalog.Online || !published}
                       onClick={() => chooseAction("repair_game")}
                     >
                       <LineIcon name="reload" />
                       Восстановить игру
                     </button>
                     <button
-                      disabled={blocked || !options || !catalog.Online}
+                      disabled={blocked || !options || !catalog.Online || !published}
                       onClick={() => chooseAction("reinstall")}
                     >
                       <LineIcon name="download" />
@@ -727,7 +739,7 @@ export default function App() {
               : running
                 ? "Игра запущена"
                 : catalog.Online
-                  ? pack?.Status === "update_available"
+                  ? !pack ? "Нет сборок" : pack.Status === "unpublished" ? "Удалена из репозитория" : pack.Status === "repair_required" ? "Требуется восстановление" : pack.Status === "update_available"
                     ? "Есть обновление"
                     : pack?.Status === "not_installed"
                       ? "Не установлена"
@@ -789,6 +801,10 @@ export default function App() {
           defaultCover={defaultCover}
           setDefaultCover={setDefaultCover}
           prefs={prefs}
+          availableUpdate={availableUpdate}
+          setAvailableUpdate={setAvailableUpdate}
+          updateReady={updateReady}
+          setUpdateReady={setUpdateReady}
           java={java}
           setJava={setJava}
           javaBusy={javaBusy}
@@ -859,6 +875,7 @@ export default function App() {
                 className="secondary accent"
                 disabled={
                   !catalog.Online ||
+                  catalog.Items.find(p=>p.Remote.metadata.id===verification.id)?.Status==="unpublished" ||
                   blocked ||
                   verification.data.Valid === verification.data.Total
                 }
@@ -926,6 +943,10 @@ type PanelProps = {
  defaultCover: string;
  setDefaultCover: (v:string)=>void;
   prefs: Preferences;
+  availableUpdate:string;
+  setAvailableUpdate:(s:string)=>void;
+  updateReady:boolean;
+  setUpdateReady:(v:boolean)=>void;
   java: JavaStatus | undefined;
   setJava: (value: JavaStatus) => void;
   javaBusy: boolean;
@@ -941,7 +962,7 @@ type PanelProps = {
 };
 function SettingsPanel({
   defaultCover,setDefaultCover,
-  prefs, java, setJava, javaBusy, setJavaBusy, javaError, setJavaError,
+  prefs, availableUpdate,setAvailableUpdate,updateReady,setUpdateReady,java, setJava, javaBusy, setJavaBusy, javaError, setJavaError,
   busy,
   save,
   close,
@@ -955,10 +976,8 @@ function SettingsPanel({
     local_repository_url: prefs.Settings.local_repository_url || prefs.DefaultLocalRepositoryURL,
   });
   const [args, setArgs] = useState((prefs.Settings.jvm_args || []).join("\n"));
-  const [update, setUpdate] = useState<{ status: string; version: string }>({
-    status: "idle",
-    version: "",
-  });
+  const [checked,setChecked]=useState(false);
+  const update={status:updateReady?"ready":availableUpdate?"available":checked?"current":"idle",version:availableUpdate};
   const [saving, setSaving] = useState(false);
   const patch = (p: Partial<Settings>) => setDraft((v) => ({ ...v, ...p }));
   async function javaCheck() {
@@ -984,19 +1003,19 @@ function SettingsPanel({
   }
   async function launcherUpdate() {
     if (update.status === "ready") {
-      await run("restarting_launcher", () => api.restartLauncher());
+      await run("restarting_launcher", async()=>{try{await api.restartLauncher();}catch(e){setUpdateReady(false);setAvailableUpdate("");setChecked(false);throw e;}});
       return;
     }
     if (update.status === "available") {
       await run("updating_launcher", async () => {
         await api.updateLauncher();
-        setUpdate((v) => ({ ...v, status: "ready" }));
+        setUpdateReady(true);
       });
       return;
     }
     await run("checking_launcher", async () => {
       const version = await api.checkLauncher();
-      setUpdate({ status: version ? "available" : "current", version });
+      setAvailableUpdate(version);setChecked(true);
     });
   }
   const javaText = !java
@@ -1029,43 +1048,8 @@ function SettingsPanel({
         </button>
       </div>
       <div className="settings-scroll">
+        <div className="settings-column">
         <section className="default-cover-setting"><h3>Фон по умолчанию</h3><div className="cover-settings-row"><img src={defaultCover} alt="Фон"/><label className="secondary">Выбрать PNG<input type="file" accept="image/png" disabled={busy} onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>12*1024*1024)throw Error("Файл слишком большой");const data=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(f)});await api.setDefaultCover(data);setDefaultCover(data)}catch(e){report(errorText(e))}}}/></label><button className="secondary" disabled={busy} onClick={()=>void api.setDefaultCover("").then(()=>setDefaultCover(design+"imgContent.png")).catch(e=>report(errorText(e)))}>Сбросить</button></div></section>
-        <section>
-          <h3>Оперативная память</h3>
-          <div className="label-row">
-            <span>Выделенная память</span>
-            <label className="ram-input">
-              <input
-                type="number"
-                min={1}
-                max={Math.max(1, prefs.TotalRAM - 2)}
-                value={draft.ram_gib}
-                onChange={(e) => patch({ ram_gib: Number(e.target.value) })}
-              />{" "}
-              ГБ
-            </label>
-          </div>
-          <input
-            className="range"
-            style={{
-              background: `linear-gradient(to right, var(--accent) ${Math.max(0, Math.min(100, ((draft.ram_gib - 1) / Math.max(1, prefs.TotalRAM - 3)) * 100))}%, #303141 0)`,
-            }}
-            type="range"
-            min={1}
-            max={Math.max(1, prefs.TotalRAM - 2)}
-            value={draft.ram_gib}
-            onChange={(e) => patch({ ram_gib: Number(e.target.value) })}
-          />
-          <div className="label-row muted">
-            <span>Всего: {prefs.TotalRAM} ГБ</span>
-            <button
-              className="text-button"
-              onClick={() => patch({ ram_gib: prefs.RecommendedRAM })}
-            >
-              Сбросить
-            </button>
-          </div>
-        </section>
         <section>
           <h3>Java</h3>
           <div className="java-row">
@@ -1128,6 +1112,61 @@ function SettingsPanel({
           </div>
         </section>
         <section>
+          <h3>Репозиторий</h3>
+          <div className="repository-field">
+            <div className="label-row">
+              <label htmlFor="repository-url">Основной адрес</label>
+              <button className="text-button" onClick={()=>patch({repository_url:prefs.DefaultRepositoryURL})} aria-label="Сбросить основной адрес">Сбросить</button>
+            </div>
+            <input id="repository-url" type="url" placeholder={prefs.DefaultRepositoryURL||"По умолчанию"} value={draft.repository_url} onChange={e=>patch({repository_url:e.target.value})}/>
+          </div>
+          <div className="repository-field">
+            <div className="label-row">
+              <label htmlFor="local-repository-url">Локальный адрес</label>
+              <button className="text-button" onClick={()=>patch({local_repository_url:prefs.DefaultLocalRepositoryURL})} aria-label="Сбросить локальный адрес">Сбросить</button>
+            </div>
+            <input id="local-repository-url" type="url" placeholder={prefs.DefaultLocalRepositoryURL||"По умолчанию"} value={draft.local_repository_url} onChange={e=>patch({local_repository_url:e.target.value})}/>
+          </div>
+        </section>
+        </div>
+        <div className="settings-column">
+        <section>
+          <h3>Оперативная память</h3>
+          <div className="label-row">
+            <span>Выделенная память</span>
+            <label className="ram-input">
+              <input
+                type="number"
+                min={1}
+                max={Math.max(1, prefs.TotalRAM - 2)}
+                value={draft.ram_gib}
+                onChange={(e) => patch({ ram_gib: Number(e.target.value) })}
+              />{" "}
+              ГБ
+            </label>
+          </div>
+          <input
+            className="range"
+            style={{
+              background: `linear-gradient(to right, var(--accent) ${Math.max(0, Math.min(100, ((draft.ram_gib - 1) / Math.max(1, prefs.TotalRAM - 3)) * 100))}%, #303141 0)`,
+            }}
+            type="range"
+            min={1}
+            max={Math.max(1, prefs.TotalRAM - 2)}
+            value={draft.ram_gib}
+            onChange={(e) => patch({ ram_gib: Number(e.target.value) })}
+          />
+          <div className="label-row muted">
+            <span>Всего: {prefs.TotalRAM} ГБ</span>
+            <button
+              className="text-button"
+              onClick={() => patch({ ram_gib: prefs.RecommendedRAM })}
+            >
+              Сбросить
+            </button>
+          </div>
+        </section>
+        <section>
           <h3>Параметры запуска</h3>
           <label>Сборщик мусора</label>
           <div className="gc-options">
@@ -1157,68 +1196,22 @@ function SettingsPanel({
             onChange={(e) => setArgs(e.target.value)}
           />
         </section>
-        <section>
-          <h3>Репозиторий</h3>
-          <label>
-            Основной адрес
-            <input
-              type="url"
-              placeholder={prefs.DefaultRepositoryURL || "По умолчанию"}
-              value={draft.repository_url}
-              onChange={(e) => patch({ repository_url: e.target.value })}
-            />
-          </label>
-          <label>
-            Локальный адрес
-            <input
-              type="url"
-              placeholder={prefs.DefaultLocalRepositoryURL || "По умолчанию"}
-              value={draft.local_repository_url}
-              onChange={(e) => patch({ local_repository_url: e.target.value })}
-            />
-          </label>
-          <div className="label-row">
-            <span />
-            <button
-              className="text-button"
-              onClick={() =>
-                patch({ repository_url: prefs.DefaultRepositoryURL, local_repository_url: prefs.DefaultLocalRepositoryURL })
-              }
-            >
-              Сбросить адреса
-            </button>
-          </div>
-        </section>
-        <section className="launcher-update">
-          <div>
-            <h3>ECLYPS PACK</h3>
-            <small>
-              {update.status === "current"
-                ? "Установлена актуальная версия"
-                : update.status === "available"
-                  ? `Доступна ${update.version}`
-                  : update.status === "ready"
-                    ? "Установщик готов"
-                    : `Версия ${prefs.Version}`}
-            </small>
-            {!prefs.UpdaterConfigured && (
-              <small>Канал обновлений не настроен</small>
-            )}
-          </div>
-          <button
-            className="secondary"
-            disabled={busy || !prefs.UpdaterConfigured}
-            onClick={() => void launcherUpdate()}
-          >
-            {update.status === "ready"
-              ? "Установить обновление"
-              : update.status === "available"
-                ? "Обновить лаунчер"
-                : "Проверить обновление"}
-          </button>
-        </section>
+        </div>
       </div>
       <div className="panel-footer">
+        <div className="launcher-update">
+          <div className="launcher-version">
+            <h3>ECLYPS PACK</h3>
+            <small>Версия {prefs.Version}</small>
+            {update.status==="current"&&<small className="green-text">Актуальная версия</small>}
+            {update.status==="available"&&<small className="green-text">Доступна {update.version}</small>}
+            {update.status==="ready"&&<small className="green-text">Установщик готов</small>}
+            {!prefs.UpdaterConfigured&&<small>Канал не настроен</small>}
+          </div>
+          <button className="secondary" disabled={busy||!prefs.UpdaterConfigured} onClick={()=>void launcherUpdate()}>
+            {update.status==="ready"?"Установить обновление":update.status==="available"?"Обновить лаунчер":"Проверить обновление"}
+          </button>
+        </div>
         <button className="secondary" onClick={close}>
           Отмена
         </button>

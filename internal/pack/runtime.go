@@ -139,9 +139,28 @@ func ScanRelease(ctx context.Context, i Instance) (Manifest, error) {
 	if err != nil {
 		return m, fmt.Errorf("prepare runtime on Host first: %w", err)
 	}
-	r.Files, err = ScanGame(ctx, i)
+	files, err := ScanGame(ctx, i)
 	if err != nil {
 		return m, err
+	}
+	if i.Metadata.Platform != Platform() {
+		// Imported runtimes may be edited on another platform, but never rebuilt
+		// there: e.g. Windows cannot faithfully rescan Unix execute bits.
+		original := map[string]FileEntry{}
+		for _, f := range r.Files {
+			original[f.Path] = f
+		}
+		if len(files) != len(original) {
+			return m, fmt.Errorf("game runtime differs on a foreign platform")
+		}
+		for _, f := range files {
+			old, ok := original[f.Path]
+			if !ok || old.Size != f.Size || old.SHA256 != f.SHA256 {
+				return m, fmt.Errorf("game runtime differs: %s", f.Path)
+			}
+		}
+	} else {
+		r.Files = files
 	}
 	checksum, size, err := hashFile(filepath.Join(i.RuntimeDir(), r.Java.File.Path))
 	if err != nil {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version="${ECLYPS_VERSION:-0.4.2}"
+version="${ECLYPS_VERSION:-0.4.3}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Use X.Y.Z version"; exit 1; }
 target="${1:-native}"
 hostos="$(go env GOHOSTOS)"

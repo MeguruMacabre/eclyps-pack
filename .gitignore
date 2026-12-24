@@ -57,3 +57,5 @@ node_modules/
 /cmd/setup/ui/cover.png
 /cmd/setup/ui/icon.png
 /cmd/setup/ui/*.ttf
+
+.repository-maintenance.lock

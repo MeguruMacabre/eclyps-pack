@@ -3,9 +3,11 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"golang.org/x/mod/semver"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 )
@@ -31,6 +33,24 @@ func (s *PackStore) Delete(id, version string) error {
 	}
 	if current.Metadata.Version != version {
 		return ErrPublicationChanged
+	}
+	// Older server builds allowed selecting an older release as latest.
+	// Reserve every historical version before discarding manifests.
+	releases, err := os.ReadDir(filepath.Join(s.dir, id, "releases"))
+	if err != nil {
+		return err
+	}
+	for _, entry := range releases {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		v := strings.TrimSuffix(entry.Name(), ".json")
+		if semver.IsValid("v"+v) && semver.Compare("v"+v, "v"+current.Metadata.Version) > 0 {
+			current.Metadata.Version = v
+		}
+	}
+	if err := s.retire(current.Metadata); err != nil {
+		return err
 	}
 	trash, err := os.MkdirTemp(s.dir, ".deleted-"+id+"-")
 	if err != nil {

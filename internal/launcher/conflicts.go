@@ -145,9 +145,10 @@ func readLocalFile(
 	}
 
 	return pack.FileEntry{
-		Path:   path,
-		Size:   size,
-		SHA256: fmt.Sprintf("%x", hash.Sum(nil)),
+		Path:       path,
+		Size:       size,
+		SHA256:     fmt.Sprintf("%x", hash.Sum(nil)),
+		Executable: info.Mode()&0111 != 0,
 	}, true, nil
 }
 

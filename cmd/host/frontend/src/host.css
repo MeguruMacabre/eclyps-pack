@@ -669,3 +669,19 @@ html,body,#root,#root *{-webkit-user-select:none!important;user-select:none!impo
 *::-webkit-scrollbar-thumb { background: #494a5a; border-radius: 6px; }
 *::-webkit-scrollbar-thumb:hover { background: #686a7c; }
 *::-webkit-scrollbar-button { display: none; }
+
+.pack-category { display: flex; flex-direction: column; gap: 6px; }
+.pack-category h3 { font-size: 12px; font-weight: 700; color: #aaa7be; display: flex; justify-content: space-between; padding: 8px 7px 3px; margin: 0; border-top: 1px solid var(--line); }
+.pack-category:first-child h3 {border-top: 0;}
+.category-empty {padding: 3px 7px 9px;font-size:12px;}
+.repository-state {display:flex;align-items:center;gap:7px;padding:0 5px;color:#a8a5b8;font-size:11px;}
+.repository-state span:nth-child(2) {flex:1;}
+.repository-state button {padding:4px;display:grid;place-items:center;border-radius:5px;}
+.repository-state button:hover {background:var(--hover);}
+.remote-details {display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;gap:20px;padding:20px;border:1px solid var(--line);background:#141419;border-radius:10px;}
+.remote-details p {font-size:14px;line-height:1.5;margin-top:7px;}
+.remote-details > p {width:100%;margin:0;}
+.remote-art {width:84px;height:84px;display:grid;place-items:center;border-radius:10px;background:#292637;color:#b7acd9;}
+.remote-new {width:7px;height:7px;border-radius:50%;background:#e1ab58;flex:none;margin-left:auto;}
+.item > span:nth-child(2) {min-width:0;flex:1;}
+.item b,.item small {max-width:100%;}

@@ -31,7 +31,7 @@ export type Pack = {
   };
   InstalledVersion: string;
   Status:
-    "not_installed" | "installed" | "update_available" | "repair_required";
+    "not_installed" | "installed" | "update_available" | "repair_required" | "unpublished";
   Problem: string;
   Compatible: boolean;
 };

@@ -11,10 +11,12 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
+	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -87,8 +89,8 @@ func PublishVersioned(ctx context.Context, i pack.Instance, c *repoapi.Client, r
 		if comparePublication(&old, m).Changed() {
 			// A concurrent publication is rejected by the immutable release version.
 			cached, e := pack.LoadManifest(snapshotPath(i))
-			if e == nil && cached.Metadata.Version != old.Metadata.Version {
-				return PublishResult{}, fmt.Errorf("repository has a newer publication; synchronize before publishing")
+			if e != nil || cached.Metadata.Version != old.Metadata.Version {
+				return PublishResult{}, fmt.Errorf("на сервере уже есть публикация; сначала синхронизируйте локальную сборку")
 			}
 			m.Metadata.Version, err = NextVersion(old.Metadata.Version)
 			if err != nil {
@@ -109,6 +111,17 @@ func PublishVersioned(ctx context.Context, i pack.Instance, c *repoapi.Client, r
 		if _, err := NextVersion(m.Metadata.Version); err != nil {
 			return PublishResult{}, err
 		}
+		floor, err := c.VersionFloor(ctx, i.Metadata.ID)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		if floor != "" && semver.Compare("v"+m.Metadata.Version, "v"+floor) <= 0 {
+			m.Metadata.Version, err = NextVersion(floor)
+			if err != nil {
+				return PublishResult{}, err
+			}
+		}
+
 	}
 	known := map[string]bool{}
 	for _, f := range old.AllFiles() {
@@ -127,18 +140,77 @@ func PublishVersioned(ctx context.Context, i pack.Instance, c *repoapi.Client, r
 }
 func savePublished(i pack.Instance, m pack.Manifest) error {
 	i.Metadata = m.Metadata
+	if m.Runtime != nil {
+		if err := pack.SaveRuntime(i, *m.Runtime); err != nil {
+			return err
+		}
+	}
 	if err := pack.SaveManifest(snapshotPath(i), m); err != nil {
 		return err
 	}
 	return i.SaveMetadata()
 }
+
+// Import downloads a complete published instance into an isolated staging directory.
+// The destination is never replaced: Pull is the separate, confirmed replacement action.
+func Import(ctx context.Context, root, id string, c *repoapi.Client, report func(string, int64, int64)) (pack.Instance, error) {
+	if !pack.ValidID(id) {
+		return pack.Instance{}, fmt.Errorf("invalid pack ID")
+	}
+	if err := c.CheckAdmin(ctx); err != nil {
+		return pack.Instance{}, err
+	}
+	final := filepath.Join(root, id)
+	if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return pack.Instance{}, err
+		}
+		return pack.Instance{}, fmt.Errorf("локальная сборка уже существует")
+	}
+	m, err := c.Latest(ctx, id)
+	if err != nil {
+		return pack.Instance{}, err
+	}
+	stage := filepath.Join(root, ".imports", id, m.Metadata.Version)
+	if err := os.MkdirAll(stage, 0700); err != nil {
+		return pack.Instance{}, err
+	}
+	pendingPath := filepath.Join(stage, "pending.json")
+	pending, err := pack.LoadManifest(pendingPath)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := pack.SaveManifest(pendingPath, m); err != nil {
+			return pack.Instance{}, err
+		}
+	} else if err != nil {
+		return pack.Instance{}, err
+	} else if !reflect.DeepEqual(pending, m) {
+		return pack.Instance{}, fmt.Errorf("import staging manifest mismatch")
+	}
+	dest, err := downloadPublished(ctx, stage, m, c, report)
+	if err != nil {
+		return pack.Instance{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return pack.Instance{}, err
+	}
+	if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
+		return pack.Instance{}, fmt.Errorf("local destination already exists or unavailable")
+	}
+	if err := fsops.Rename(dest.Dir, final); err != nil {
+		return pack.Instance{}, err
+	}
+	dest.Dir = final
+	_ = os.RemoveAll(stage)
+	return dest, nil
+}
+
 func Pull(ctx context.Context, i pack.Instance, c *repoapi.Client, report func(string, int64, int64)) (string, error) {
+	if err := c.CheckAdmin(ctx); err != nil {
+		return "", err
+	}
 	m, err := c.Latest(ctx, i.Metadata.ID)
 	if err != nil {
 		return "", err
-	}
-	if m.Runtime == nil || m.Metadata.Platform != pack.Platform() {
-		return "", fmt.Errorf("published runtime is not compatible")
 	}
 	parent := filepath.Dir(i.Dir)
 	stage, err := os.MkdirTemp(parent, ".pull-")
@@ -151,60 +223,8 @@ func Pull(ctx context.Context, i pack.Instance, c *repoapi.Client, report func(s
 			os.RemoveAll(stage)
 		}
 	}()
-	dest, err := pack.Create(stage, m.Metadata)
+	dest, err := downloadPublished(ctx, stage, m, c, report)
 	if err != nil {
-		return "", err
-	}
-	type job struct {
-		dir  string
-		file pack.FileEntry
-	}
-	var jobs []job
-	for _, f := range m.Files {
-		jobs = append(jobs, job{dest.PackDir(), f})
-	}
-	for _, f := range m.Runtime.Files {
-		jobs = append(jobs, job{dest.GameDir(), f})
-	}
-	jobs = append(jobs, job{dest.RuntimeDir(), m.Runtime.Java.File})
-	for _, f := range m.Metadata.Artwork() {
-		jobs = append(jobs, job{filepath.Join(dest.Dir, "artwork"), f})
-	}
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(8)
-	var mu chan struct{} = make(chan struct{}, 1)
-	done := int64(0)
-	for _, j := range jobs {
-		g.Go(func() error {
-			name, err := filepath.Localize(j.file.Path)
-			if err != nil {
-				return err
-			}
-			path := filepath.Join(j.dir, name)
-			if err := c.DownloadFile(gctx, j.file, path, nil); err != nil {
-				return err
-			}
-			if j.file.Executable {
-				if err := os.Chmod(path, 0755); err != nil {
-					return err
-				}
-			}
-			mu <- struct{}{}
-			done++
-			if report != nil {
-				report(j.file.Path, done, int64(len(jobs)))
-			}
-			<-mu
-			return nil
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return "", err
-	}
-	if err := pack.SaveRuntime(dest, *m.Runtime); err != nil {
-		return "", err
-	}
-	if err := savePublished(dest, m); err != nil {
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {
@@ -223,6 +243,85 @@ func Pull(ctx context.Context, i pack.Instance, c *repoapi.Client, report func(s
 		return "", err
 	}
 	return backup, nil
+}
+
+func downloadPublished(ctx context.Context, stage string, m pack.Manifest, c *repoapi.Client, report func(string, int64, int64)) (pack.Instance, error) {
+	if err := m.Validate(); err != nil {
+		return pack.Instance{}, err
+	}
+	if m.Runtime == nil {
+		return pack.Instance{}, fmt.Errorf("публикация не содержит подготовленные игровые файлы")
+	}
+	dest, err := pack.Open(filepath.Join(stage, m.Metadata.ID))
+	if errors.Is(err, os.ErrNotExist) {
+		dest, err = pack.Create(stage, m.Metadata)
+	}
+	if err != nil {
+		return pack.Instance{}, err
+	}
+	if !reflect.DeepEqual(dest.Metadata, m.Metadata) {
+		return pack.Instance{}, fmt.Errorf("staging metadata mismatch")
+	}
+	type job struct {
+		dir  string
+		file pack.FileEntry
+	}
+	var jobs []job
+	for _, f := range m.Files {
+		jobs = append(jobs, job{dest.PackDir(), f})
+	}
+	for _, f := range m.Runtime.Files {
+		jobs = append(jobs, job{dest.GameDir(), f})
+	}
+	jobs = append(jobs, job{dest.RuntimeDir(), m.Runtime.Java.File})
+	for _, f := range m.Metadata.Artwork() {
+		jobs = append(jobs, job{filepath.Join(dest.Dir, "artwork"), f})
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(8)
+	var mu sync.Mutex
+	done := int64(0)
+	for _, j := range jobs {
+		if gctx.Err() != nil {
+			break
+		}
+		g.Go(func() error {
+			name, err := filepath.Localize(j.file.Path)
+			if err != nil {
+				return err
+			}
+			path := filepath.Join(j.dir, name)
+			if err := c.DownloadFile(gctx, j.file, path, nil); err != nil {
+				return fmt.Errorf("%s: %w", j.file.Path, err)
+			}
+			if j.file.Executable {
+				if err := os.Chmod(path, 0755); err != nil {
+					return err
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			done++
+			if report != nil {
+				report(j.file.Path, done, int64(len(jobs)))
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return pack.Instance{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return pack.Instance{}, err
+	}
+	if err := pack.SaveRuntime(dest, *m.Runtime); err != nil {
+		return pack.Instance{}, err
+	}
+	if err := savePublished(dest, m); err != nil {
+		return pack.Instance{}, err
+	}
+	// Ensure the full imported runtime (including Java and artwork) matches the manifest.
+	return dest, nil
 }
 func Copy(ctx context.Context, i pack.Instance) (pack.Instance, error) {
 	meta := i.Metadata

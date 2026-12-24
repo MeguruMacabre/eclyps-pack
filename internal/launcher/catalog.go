@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MeguruMacabre/eclyps-pack/internal/fsops"
 	"github.com/MeguruMacabre/eclyps-pack/internal/pack"
 	"github.com/MeguruMacabre/eclyps-pack/internal/repoapi"
 )
@@ -21,6 +22,7 @@ const (
 	StatusInstalled       PackStatus = "installed"
 	StatusUpdateAvailable PackStatus = "update_available"
 	StatusRepairRequired  PackStatus = "repair_required"
+	StatusUnpublished     PackStatus = "unpublished"
 )
 
 type CatalogItem struct {
@@ -43,6 +45,7 @@ func Catalog(
 	}
 
 	items := make([]CatalogItem, 0, len(entries))
+	seen := map[string]bool{}
 
 	for _, entry := range entries {
 		if !entry.Prepared {
@@ -81,6 +84,19 @@ func Catalog(
 		}
 		item.InstalledAt = installedAt(dir)
 		items = append(items, item)
+		seen[entry.Metadata.ID] = true
+	}
+	local, err := localCatalogItems(instancesDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range local {
+		if seen[item.Remote.Metadata.ID] {
+			continue
+		}
+		item.Status = StatusUnpublished
+		item.Problem = "Сборка удалена из репозитория"
+		items = append(items, item)
 	}
 
 	sortCatalog(items)
@@ -108,6 +124,9 @@ func inspectLocal(
 		)
 	}
 
+	if err := fsops.CheckPending(dir); err != nil {
+		return StatusRepairRequired, "", err
+	}
 	_, err = os.Lstat(filepath.Join(dir, updateMarker))
 
 	if err == nil {
@@ -138,6 +157,10 @@ func inspectLocal(
 	}
 
 	version := manifest.Metadata.Version
+	i, err := pack.Open(dir)
+	if err != nil || i.Metadata.ID != remote.ID || i.Metadata.Version != version {
+		return StatusRepairRequired, version, fmt.Errorf("instance metadata mismatch")
+	}
 	if manifest.Runtime == nil && remote.Platform != "" {
 		return StatusRepairRequired, version, fmt.Errorf("pack requires reinstallation with prepared game")
 	}
@@ -160,7 +183,7 @@ func installedAt(dir string) int64 {
 func sortCatalog(items []CatalogItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		ai, bi := a.InstalledVersion != "", b.InstalledVersion != ""
+		ai, bi := a.Status != StatusNotInstalled, b.Status != StatusNotInstalled
 		if ai != bi {
 			return ai
 		}

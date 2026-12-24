@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -19,6 +20,7 @@ type UpdatePlan struct {
 	Changes        pack.Changes
 	NextManifest   pack.Manifest
 	RuntimeChanged bool
+	RuntimeChanges pack.Changes
 }
 
 func PlanUpdate(
@@ -73,15 +75,21 @@ func PlanUpdate(
 		return UpdatePlan{}, err
 	}
 
+	changedRuntime := installed.Runtime == nil || !reflect.DeepEqual(installed.Runtime.Files, published.Runtime.Files) || runtimeChanged(installed.Metadata, published.Metadata)
+	var gameChanges pack.Changes
+	if changedRuntime {
+		gameChanges, err = planGameUpdate(ctx, instance, installed, published)
+		if err != nil {
+			return UpdatePlan{}, err
+		}
+	}
 	return UpdatePlan{
-		Installed:    installed,
-		Published:    published,
-		Changes:      changes,
-		NextManifest: next,
-		RuntimeChanged: installed.Runtime == nil || !reflect.DeepEqual(installed.Runtime.Files, published.Runtime.Files) || runtimeChanged(
-			installed.Metadata,
-			published.Metadata,
-		),
+		Installed:      installed,
+		Published:      published,
+		Changes:        changes,
+		NextManifest:   next,
+		RuntimeChanged: changedRuntime,
+		RuntimeChanges: gameChanges,
 	}, nil
 }
 
@@ -149,6 +157,20 @@ func reconcileManaged(ctx context.Context, i pack.Instance, old, new pack.Manife
 	for _, d := range new.Metadata.UpdateDirs {
 		dirs[d] = true
 	}
+	// A previously untracked matching file can now become managed without a conflict.
+	added := changes.Added[:0]
+	for _, f := range changes.Added {
+		actual, exists, err := readLocalFile(ctx, root, f.Path)
+		if err != nil {
+			return err
+		}
+		if exists && sameContent(actual, f) {
+			changes.Modified = append(changes.Modified, pack.ModifiedFile{Previous: f, Current: f})
+		} else {
+			added = append(added, f)
+		}
+	}
+	changes.Added = added
 	previous := map[string]pack.FileEntry{}
 	for _, f := range old.Files {
 		previous[f.Path] = f
@@ -172,4 +194,53 @@ func reconcileManaged(ctx context.Context, i pack.Instance, old, new pack.Manife
 		}
 	}
 	return nil
+}
+
+// The game directory is managed independently of player files. Only published
+// runtime entries are replaced or removed; an unrelated local path is a conflict.
+func planGameUpdate(ctx context.Context, i pack.Instance, old, next pack.Manifest) (pack.Changes, error) {
+	var changes pack.Changes
+	previous := map[string]pack.FileEntry{}
+	current := map[string]bool{}
+	if old.Runtime != nil {
+		for _, f := range old.Runtime.Files {
+			previous[f.Path] = f
+		}
+	}
+	root, err := os.OpenRoot(i.GameDir())
+	if err != nil {
+		return changes, err
+	}
+	defer root.Close()
+	for _, f := range next.Runtime.Files {
+		current[f.Path] = true
+		prior, owned := previous[f.Path]
+		actual, exists, err := readLocalFile(ctx, root, f.Path)
+		if err != nil {
+			return changes, err
+		}
+		if exists && sameContent(actual, f) && (!f.Executable || actual.Executable || runtime.GOOS == "windows") {
+			changes.Unchanged++
+			continue
+		}
+		if owned {
+			changes.Modified = append(changes.Modified, pack.ModifiedFile{Previous: prior, Current: f})
+			continue
+		}
+		if exists {
+			return changes, fmt.Errorf("конфликт игрового файла %s: файл не принадлежит сборке", f.Path)
+		}
+		changes.Added = append(changes.Added, f)
+	}
+	if old.Runtime != nil {
+		for _, f := range old.Runtime.Files {
+			if !current[f.Path] {
+				if _, _, err := readLocalFile(ctx, root, f.Path); err != nil {
+					return changes, err
+				}
+				changes.Removed = append(changes.Removed, f)
+			}
+		}
+	}
+	return changes, nil
 }

@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"golang.org/x/mod/semver"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -47,6 +48,33 @@ func (s *PackStore) Publish(manifest pack.Manifest) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	version := manifest.Metadata.Version
+	if !semver.IsValid("v" + version) {
+		return fmt.Errorf("%w: version must be semantic", ErrInvalidManifest)
+	}
+	latest, err := s.Latest(manifest.Metadata.ID)
+	if err == nil {
+		cmp := semver.Compare("v"+version, "v"+latest.Metadata.Version)
+		if cmp < 0 {
+			return ErrVersionConflict
+		}
+		if cmp == 0 && !reflect.DeepEqual(latest, manifest) {
+			return ErrVersionConflict
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	floor, floorErr := s.VersionFloor(manifest.Metadata.ID)
+	if floorErr != nil {
+		return floorErr
+	}
+	if floor != "" && semver.Compare("v"+version, "v"+floor) <= 0 {
+		// A failed deletion may have left the same live release in place.
+		if err != nil || !reflect.DeepEqual(latest, manifest) {
+			return ErrVersionConflict
+		}
+	}
 
 	for _, file := range manifest.AllFiles() {
 		filename, err := s.files.filePath(file.SHA256)

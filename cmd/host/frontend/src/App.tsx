@@ -11,6 +11,7 @@ type Meta = {
   platform: string;
   update_dirs: string[];
 };
+type RemotePack = { metadata: Meta; file_count: number; pack_size: number; prepared: boolean };
 type Local = {
   Metadata: Meta;
   Icon: string;
@@ -70,6 +71,7 @@ const paths: Record<string, string> = {
   close: "M6 6l12 12M18 6 6 18",
   gear: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM9 3l1-1h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1z",
   save: "M4 3h13l3 3v15H4zM8 3v7h8V3M8 21v-7h8v7",
+  download: "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4",
   upload: "M12 16V4M7 9l5-5 5 5M4 16v4h16v-4",
   play: "M8 4l13 8-13 8z",
   stop: "M6 6h12v12H6z",
@@ -135,6 +137,10 @@ function defaultArt() {
 export default function App() {
   const [version,setVersion]=useState("…");
   const [list, setList] = useState<Meta[]>([]);
+  const [remoteList, setRemoteList] = useState<RemotePack[]>([]);
+  const [repositoryState,setRepositoryState]=useState<"checking"|"online"|"offline">("checking");
+  const remoteRefresh=useRef(false);
+  const [remoteSelected,setRemoteSelected]=useState(false);
   const [local, setLocal] = useState<Local>();
   const [draft, setDraft] = useState<Draft>(initial);
   const [selected, setSelected] = useState("");
@@ -158,12 +164,32 @@ export default function App() {
   const busy = !!(working || state?.Busy);
   const running = !!state?.Game.Running;
   const disabled = busy || running;
+  async function refreshRemote() {
+    if(remoteRefresh.current)return;
+    remoteRefresh.current=true;
+    try{
+      const values=await call<RemotePack[]>("GetRemoteList")||[];
+      setRemoteList(values);setRepositoryState("online");
+      return values;
+    }catch{setRepositoryState("offline");}
+    finally{remoteRefresh.current=false;}
+  }
   async function refreshList() {
     setList((await call<Meta[]>("GetList")) || []);
+    await refreshRemote();
+  }
+  function selectRemote(id:string) {
+    setSelected(id);setRemoteSelected(true);setLocal(undefined);
+    setDraft(initial());setDirty(false);setPreview(undefined);setMenu(false);setSettings(false);
+  }
+  function navigate(fn:()=>void){
+    if(dirty){setConfirm({title:"Отменить несохранённые изменения?",description:"Текущие изменения не будут сохранены.",run:fn});}
+    else fn();
   }
   async function select(id: string) {
     const p = await call<Local>("GetPack", id);
     setLocal(p);
+    setRemoteSelected(false);
     setSelected(id);
     setDraft({
       Name: p.Metadata.name,
@@ -185,6 +211,7 @@ export default function App() {
       })
       .catch(e => setError(String(e)));
     setLocal(undefined);
+    setRemoteSelected(false);
     setSelected("");
     setDraft(initial());
     setPreview(undefined);
@@ -199,7 +226,10 @@ export default function App() {
         setConfig(await call<Config>("GetConfig"));
         const values = await call<Meta[]>("GetList");
         setList(values || []);
-        if (values?.length) await select(values[0].id); else create();
+        const published=await refreshRemote();
+        if (values?.length) await select(values[0].id);
+        else if(published?.length) selectRemote(published[0].metadata.id);
+        else create();
       } catch (e) {
         setError(String(e));
       }
@@ -222,6 +252,11 @@ export default function App() {
       clearInterval(timer);
     };
   }, []);
+  useEffect(()=>{
+    if(busy||settings)return;
+    const timer=setInterval(()=>{if(!lock.current)void refreshRemote();},10000);
+    return()=>clearInterval(timer);
+  },[busy,settings]);
   useEffect(() => {
     if (!message) return;
     const t = setTimeout(() => setMessage(""), 4000);
@@ -236,7 +271,8 @@ export default function App() {
     try {
       await fn();
     } catch (e) {
-      setError(String(e));
+      if(String(e).includes("context canceled"))setMessage("Операция отменена");
+      else setError(String(e));
       try {
         await refreshList();
       } catch {}
@@ -306,13 +342,15 @@ export default function App() {
       setConfirm({
         title: version ? "Удалить сборку с Repository?" : "Очистить статус публикации?",
         description: version
-          ? `${local?.Metadata.name || id} · ${version}. Все опубликованные версии исчезнут с сервера. Локальная сборка и данные игроков останутся.`
+          ? `${local?.Metadata.name || remoteList.find(p=>p.metadata.id===id)?.metadata.name || id} · ${version}. Все опубликованные версии исчезнут с сервера. Локальная сборка и данные игроков останутся.`
           : "Сборки уже нет на сервере. Локальный статус публикации будет сброшен; файлы останутся.",
         run: () => void run("Удаление с Repository", async () => {
-          if (dirty) await call("Save", id, draft);
+          if (dirty && !remoteSelected) await call("Save", id, draft);
           await call("DeletePublication", id, version);
+          setRemoteList(items=>items.filter(p=>p.metadata.id!==id));
           await refreshList();
-          await select(id);
+          if(remoteSelected) {setSelected("");setRemoteSelected(false);setLocal(undefined);setDraft(initial());}
+          else await select(id);
           setMessage("Сборка снята с публикации");
         }),
       });
@@ -322,6 +360,23 @@ export default function App() {
   const cover = draft.Cover === "remove" ? "" : draft.Cover || local?.Cover;
   function pull() { setConfirm({title:"Заменить локальную сборку?",description:"Будет скачана последняя опубликованная версия. Локальные файлы и несохранённые настройки будут заменены; копия сохранённых файлов останется в .backups.",run:()=>void run("Синхронизация",async()=>{const backup=await call<string>("Pull",selected);await refreshList();await select(selected);setMessage("Резервная копия: "+backup);})}); }
   const folders = (local?.Folders || []).slice().sort();
+  const published=remoteList.find(p=>p.metadata.id===selected);
+  const publishedIDs=new Set(remoteList.map(p=>p.metadata.id));
+  const localIDs=new Set(list.map(p=>p.id));
+  const groups=[
+    {label:"Локальные",items:list.filter(p=>!publishedIDs.has(p.id)),isRemote:false},
+    {label:"Установленные",items:list.filter(p=>publishedIDs.has(p.id)),isRemote:false},
+    {label:"Доступные",items:remoteList.filter(p=>!localIDs.has(p.metadata.id)).map(p=>p.metadata),isRemote:true},
+  ];
+  const foreign=!!local && local.Metadata.platform!==platform;
+  function importPack(){
+    const id=selected;
+    void run("Загрузка сборки",async()=>{
+      const p=await call<Local>("Import",id);
+      await refreshList();await select(p.Metadata.id);setMessage("Сборка скачана");
+    });
+  }
+
   const progress = state?.Total
     ? Math.round((state.Current / state.Total) * 100)
     : 0;
@@ -475,6 +530,7 @@ export default function App() {
                           .filter(Boolean),
                       });
                       setSettings(false);
+                      await refreshRemote();
                       setMessage("Настройки сохранены");
                     })
                   }
@@ -483,11 +539,28 @@ export default function App() {
                 </Btn>
               </div>
             </>
+          ) : remoteSelected ? (
+            <>
+              <div className="heading"><h1>{published?.metadata.name || "Публикация недоступна"}</h1><span className="platform">{published?.metadata.platform || "Repository"}</span></div>
+              {published ? <div className="remote-details">
+                <div className="remote-art"><Icon name="download" size={38}/></div>
+                <div><h2>Версия {published.metadata.version}</h2><p className="muted">Minecraft {published.metadata.minecraft_version} · NeoForge {published.metadata.loader_version}</p>
+                <p>{published.file_count} файлов · {(published.pack_size/1024/1024/1024).toFixed(2)} ГБ</p></div>
+                <p className="muted">Скачайте опубликованную сборку, чтобы редактировать её локально. Исходная версия на сервере не изменится.</p>
+                {!published.prepared&&<p className="warning">В публикации нет подготовленных игровых файлов.</p>}
+                {published.metadata.platform!==platform&&<p className="warning">Редактирование доступно, тестовый запуск — только на {published.metadata.platform}.</p>}
+              </div>:<p className="muted">Обновите список или выберите другую сборку.</p>}
+              <div className="bottom">
+                <Btn icon="download" cls="accent" disabled={disabled||repositoryState!=="online"||!published?.prepared} onClick={importPack}>Скачать сборку</Btn>
+                <div className="spacer"/>
+                <Btn icon="trash" cls="red" disabled={disabled||repositoryState!=="online"||!published} onClick={deletePublication}>Удалить с Repository</Btn>
+              </div>
+            </>
           ) : (
             <>
               <div className="heading">
                 <h1>{selected ? local?.Metadata.name : "Создать сборку"}</h1>
-                <span className="platform">{platform}</span>
+                <span className="platform">{local?.Metadata.platform || platform}</span>
               </div>
               <div className="editor">
                 <div className="art-controls">
@@ -637,9 +710,11 @@ export default function App() {
                             ? "Есть изменения для публикации"
                             : preview?.Changed
                               ? "Есть изменения для публикации"
-                              : preview
-                                ? "Опубликовано"
-                                : "Готово к публикации"}
+                              : repositoryState === "online" && !published
+                                ? "Готово к публикации"
+                                : preview && published
+                                  ? "Опубликовано"
+                                  : repositoryState === "offline" ? "Repository недоступен" : "Готово к публикации"}
                     </span>
                     {preview?.Published && (
                       <span className="muted">
@@ -655,7 +730,7 @@ export default function App() {
                       disabled={
                         disabled ||
                         !local?.Prepared ||
-                        (!dirty && preview?.Changed === false)
+                        (!dirty && preview?.Changed === false && !!published)
                       }
                       onClick={() =>
                         void run("Публикация", async () => {
@@ -680,7 +755,7 @@ export default function App() {
                       icon={running ? "stop" : "play"}
                       cls={running ? "danger" : "play"}
                       disabled={
-                        busy || (!running && (dirty || !local?.Prepared))
+                        busy || (!running && (dirty || !local?.Prepared || foreign))
                       }
                       onClick={() =>
                         running
@@ -697,15 +772,16 @@ export default function App() {
                       icon="reload"
                       cls="square"
                       title="Проверить изменения"
-                      disabled={disabled || !local?.Prepared}
+                      disabled={disabled}
                       onClick={() =>
                         void run("Проверка", async () => {
-                          setLocal(await call<Local>("GetPack", selected));
-                          setPreview(await call<Preview>("Reload", selected));
+                          const p=await call<Local>("GetPack",selected);
+                          setLocal(p);
+                          setPreview(p.Prepared ? await call<Preview>("Reload",selected):undefined);
                         })
                       }
                     />
-                    <Btn icon="sync" cls="square" title="Скачать опубликованную сборку" disabled={disabled} onClick={pull}/>
+                    <Btn icon="sync" cls="square" title="Скачать опубликованную сборку" disabled={disabled || !published || repositoryState!=="online"} onClick={pull}/>
                     <Btn
                       icon="folder"
                       cls="square"
@@ -728,13 +804,13 @@ export default function App() {
                         <div className="menu">
                           <Btn icon="plus" onClick={()=>void run("Копирование",async()=>{if(dirty) await call("Save",selected,draft);const p=await call<Local>("Copy",selected);await refreshList();await select(p.Metadata.id);})}>Копировать сборку</Btn>
                           <Btn
-                            icon="reload"
+                            icon="reload" disabled={foreign}
                             onClick={() => action("Prepare", "Подготовка игры")}
                           >
                             Подготовить игру и Java
                           </Btn>
                           <Btn
-                            icon="sync"
+                            icon="sync" disabled={foreign || !local?.Prepared}
                             onClick={() =>
                               action("SyncTest", "Синхронизация теста")
                             }
@@ -766,7 +842,7 @@ export default function App() {
                           >
                             Удалить локальную сборку
                           </Btn>
-                          <Btn icon="trash" cls="red" onClick={deletePublication}>
+                          <Btn icon="trash" cls="red" disabled={repositoryState!=="online"} onClick={deletePublication}>
                             Удалить с Repository
                           </Btn>
                         </div>
@@ -815,38 +891,29 @@ export default function App() {
               title="Создать сборку"
               cls="create"
               disabled={disabled}
-              onClick={() => {
-                setSettings(false);
-                create();
-              }}
+              onClick={() => navigate(()=>{setSettings(false);create();})}
             >
               Создать
             </Btn>
           </div>
-          <div className="list">
-            {list.map((p) => (
-              <button
-                key={p.id}
-                disabled={disabled}
-                className={"item " + (selected === p.id ? "selected" : "")}
-                onClick={() => {
-                  setSettings(false);
-                  void select(p.id).catch((e) => setError(String(e)));
-                }}
-              >
-                <span className="item-mark">
-                  <Icon name="folder" />
-                </span>
-                <span>
-                  <b>{p.name}</b>
-                  <small>
-                    {p.version} · {p.platform || "legacy"}
-                  </small>
-                </span>
-              </button>
-            ))}
+          <div className="repository-state">
+            <span className={"dot "+(repositoryState!=="online"?"yellow":"")}/>
+            <span>{repositoryState==="online"?"Repository подключён":repositoryState==="checking"?"Подключение…":"Repository недоступен"}</span>
+            <button title="Обновить каталог" disabled={busy} onClick={()=>void refreshRemote()}><Icon name="reload" size={16}/></button>
           </div>
-          {!list.length && <p className="muted empty">Локальных сборок нет</p>}
+          <div className="list">
+            {groups.map(group=><section className="pack-category" key={group.label}>
+              <h3>{group.label}<span>{group.items.length}</span></h3>
+              {group.items.map(p=><button key={p.id} disabled={disabled}
+                className={"item "+(selected===p.id?"selected":"")}
+                onClick={()=>navigate(()=>{setSettings(false);if(group.isRemote)selectRemote(p.id);else void select(p.id).catch(e=>setError(String(e)));})}>
+                <span className="item-mark"><Icon name={group.isRemote?"download":"folder"}/></span>
+                <span><b>{p.name}</b><small>{p.version} · {p.platform||"legacy"}</small></span>
+                {!group.isRemote&&group.label==="Установленные"&&remoteList.find(r=>r.metadata.id===p.id)?.metadata.version!==p.version&&<span className="remote-new" title="На сервере другая версия"/>}
+              </button>)}
+              {!group.items.length&&<p className="muted category-empty">Нет сборок</p>}
+            </section>)}
+          </div>
         </aside>
       </div>
       <footer>

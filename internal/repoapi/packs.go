@@ -142,3 +142,14 @@ func (c *Client) DeletePack(ctx context.Context, id, version string) error {
 	}
 	return nil
 }
+
+func (c *Client) VersionFloor(ctx context.Context, id string) (string, error) {
+	if !pack.ValidID(id) {
+		return "", fmt.Errorf("invalid pack ID")
+	}
+	var data struct {
+		Version string `json:"version"`
+	}
+	err := c.getJSON(ctx, "/api/v1/admin/packs/"+id+"/version-floor", true, &data)
+	return data.Version, err
+}

@@ -227,16 +227,19 @@ func journalMoves(journal updateJournal) ([]updateMove, error) {
 
 			move.source = filepath.Join(stage, target)
 
-		case strings.HasPrefix(entry.Target, "pack/"):
+		case strings.HasPrefix(entry.Target, "pack/"), strings.HasPrefix(entry.Target, "game/"):
 			if entry.HasSource {
-				path, err := filepath.Localize(
-					strings.TrimPrefix(entry.Target, "pack/"),
-				)
+				tree, rel, _ := strings.Cut(entry.Target, "/")
+				path, err := filepath.Localize(rel)
 				if err != nil || path == "." {
 					return nil, fmt.Errorf("invalid pack path")
 				}
 
-				move.source = filepath.Join(stage, "files", path)
+				dir := "files"
+				if tree == "game" {
+					dir = "game"
+				}
+				move.source = filepath.Join(stage, dir, path)
 			}
 
 		default:

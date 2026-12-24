@@ -99,30 +99,44 @@ func (s *Service) Delete(
 }
 
 func (s *Service) localCatalog(cause error) (CatalogResult, error) {
-	entries, err := os.ReadDir(s.options.InstancesDir)
+	items, err := localCatalogItems(s.options.InstancesDir)
 	if err != nil {
 		return CatalogResult{}, err
 	}
-	result := CatalogResult{Items: []CatalogItem{}, Problem: cause.Error()}
+	return CatalogResult{Items: items, Problem: cause.Error()}, nil
+}
+
+func localCatalogItems(instancesDir string) ([]CatalogItem, error) {
+	entries, err := os.ReadDir(instancesDir)
+	if err != nil {
+		return nil, err
+	}
+	items := []CatalogItem{}
 	for _, entry := range entries {
 		if !entry.IsDir() || !pack.ValidID(entry.Name()) {
 			continue
 		}
-		dir := filepath.Join(s.options.InstancesDir, entry.Name())
+		dir := filepath.Join(instancesDir, entry.Name())
 		manifest, err := pack.LoadManifest(filepath.Join(dir, "manifest.json"))
-		if err != nil || manifest.Validate() != nil || manifest.Runtime == nil {
+		if err != nil || manifest.Validate() != nil || manifest.Metadata.ID != entry.Name() {
+			// Keep a damaged installation visible if its instance metadata is still readable.
+			i, e := pack.Open(dir)
+			if e != nil || i.Metadata.ID != entry.Name() || (pack.Manifest{Metadata: i.Metadata}).Validate() != nil {
+				continue
+			}
+			items = append(items, CatalogItem{Remote: pack.CatalogEntry{Metadata: i.Metadata}, InstalledVersion: i.Metadata.Version, Status: StatusRepairRequired, Problem: "Локальный манифест повреждён", Compatible: i.Metadata.Platform == pack.Platform(), InstalledAt: installedAt(dir)})
 			continue
 		}
 		status, version, problem := inspectLocal(dir, manifest.Metadata)
-		item := CatalogItem{Remote: pack.CatalogEntry{Metadata: manifest.Metadata, FileCount: len(manifest.Files), Prepared: manifest.Runtime != nil}, InstalledVersion: version, Status: status, Compatible: manifest.Runtime != nil && manifest.Metadata.Platform == pack.Platform(), InstalledAt: installedAt(dir)}
-		for _, f := range manifest.Files {
+		item := CatalogItem{Remote: pack.CatalogEntry{Metadata: manifest.Metadata, FileCount: len(manifest.AllFiles()), Prepared: manifest.Runtime != nil}, InstalledVersion: version, Status: status, Compatible: manifest.Runtime != nil && manifest.Metadata.Platform == pack.Platform(), InstalledAt: installedAt(dir)}
+		for _, f := range manifest.AllFiles() {
 			item.Remote.PackSize += f.Size
 		}
 		if problem != nil {
 			item.Problem = problem.Error()
 		}
-		result.Items = append(result.Items, item)
+		items = append(items, item)
 	}
-	sortCatalog(result.Items)
-	return result, nil
+	sortCatalog(items)
+	return items, nil
 }

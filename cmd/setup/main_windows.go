@@ -23,7 +23,7 @@ var assets embed.FS
 
 var product = "ECLYPS PACK"
 var appID = "eclyps-launcher"
-var appVersion = "0.4.2"
+var appVersion = "0.4.3"
 
 type SetupInfo struct {
 	Product, Version, Directory string

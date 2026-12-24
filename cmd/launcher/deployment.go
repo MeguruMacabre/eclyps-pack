@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 )
 
-var appVersion = "0.4.2"
+var appVersion = "0.4.3"
 
 type deployment = deploymentconfig.Config
 

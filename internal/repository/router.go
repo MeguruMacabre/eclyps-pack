@@ -46,6 +46,14 @@ func NewRouter(
 	admin.PUT("/files/:sha256", files.upload)
 	admin.PUT("/packs/:id/manifest", packs.publish)
 	admin.DELETE("/packs/:id", packs.delete)
+	admin.GET("/packs/:id/version-floor", func(c *gin.Context) {
+		v, err := packs.VersionFloor(c.Param("id"))
+		if err != nil {
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"version": v})
+	})
 
 	return router
 }
